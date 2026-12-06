@@ -10,11 +10,13 @@ from .views import (
 )
 
 router = DefaultRouter()
-router.register(r'', SOPViewSet, basename='sop')
+# The empty prefix must be registered last: its detail route (<pk>/) would
+# otherwise swallow /categories/, /steps/, /checklist-items/ and /executions/.
 router.register(r'categories', SOPCategoryViewSet, basename='sop-category')
 router.register(r'steps', SOPStepViewSet, basename='sop-step')
 router.register(r'checklist-items', SOPChecklistItemViewSet, basename='sop-checklist-item')
 router.register(r'executions', SOPExecutionViewSet, basename='sop-execution')
+router.register(r'', SOPViewSet, basename='sop')
 
 urlpatterns = [
     path('', include(router.urls)),

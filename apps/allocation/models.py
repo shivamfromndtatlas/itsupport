@@ -3,14 +3,20 @@ from django.db import models
 import uuid
 
 
+# Allocations are the asset/licence history, so the records they point at use
+# on_delete=PROTECT: deleting an employee, asset or licence that has history
+# is refused (HTTP 409) instead of silently erasing that history. Mark the
+# employee separated / the asset retired instead.
+
+
 class AssetAllocation(models.Model):
     STATUS_CHOICES = [
         ('active', 'Active'),
         ('recovered', 'Recovered'),
     ]
 
-    asset = models.ForeignKey('inventory.Asset', on_delete=models.CASCADE, related_name='allocations')
-    employee = models.ForeignKey('employees.Employee', on_delete=models.CASCADE, related_name='asset_allocations')
+    asset = models.ForeignKey('inventory.Asset', on_delete=models.PROTECT, related_name='allocations')
+    employee = models.ForeignKey('employees.Employee', on_delete=models.PROTECT, related_name='asset_allocations')
     assigned_by = models.ForeignKey('users.User', on_delete=models.SET_NULL, null=True, related_name='asset_assignments')
     assigned_date = models.DateField()
     recovered_date = models.DateField(null=True, blank=True)
@@ -43,17 +49,17 @@ class LicenseAllocation(models.Model):
         ('revoked', 'Revoked'),
     ]
 
-    license = models.ForeignKey('inventory.SoftwareLicense', on_delete=models.CASCADE, related_name='allocations')
+    license = models.ForeignKey('inventory.SoftwareLicense', on_delete=models.PROTECT, related_name='allocations')
     employee = models.ForeignKey(
         'employees.Employee',
-        on_delete=models.CASCADE,
+        on_delete=models.PROTECT,
         null=True,
         blank=True,
         related_name='license_allocations',
     )
     asset = models.ForeignKey(
         'inventory.Asset',
-        on_delete=models.CASCADE,
+        on_delete=models.PROTECT,
         null=True,
         blank=True,
         related_name='license_allocations',

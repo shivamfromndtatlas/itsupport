@@ -4,6 +4,25 @@ from django.dispatch import receiver
 
 from .base_org_assignment import should_assign_base_org
 
+# What the portal shows (and accepts) for an employee who has no employee ID yet.
+EMPLOYEE_ID_NOT_APPLICABLE = 'NA'
+_NOT_APPLICABLE_SPELLINGS = {'na', 'n/a', 'n.a', 'n.a.'}
+
+
+def normalize_employee_id(value):
+    """Trim an employee ID; return None when it says "not applicable" (NA, N/A...).
+
+    "Not applicable" is stored as NULL so that any number of employees can be
+    waiting for an ID while real IDs stay unique (MySQL allows repeated NULLs
+    in a unique column).
+    """
+    if value is None:
+        return None
+    value = str(value).strip()
+    if value.lower() in _NOT_APPLICABLE_SPELLINGS:
+        return None
+    return value
+
 
 class Employee(models.Model):
     STATUS_CHOICES = [
@@ -24,7 +43,8 @@ class Employee(models.Model):
         ('09ILP', 'Innovation Lab Process'),
     ]
 
-    employee_id = models.CharField(max_length=50, unique=True)
+    # NULL = not applicable yet (shown as "NA"); see normalize_employee_id().
+    employee_id = models.CharField(max_length=50, unique=True, null=True, blank=True)
     full_name = models.CharField(max_length=200)
     alias_name = models.CharField(max_length=100, blank=True)
     client_email = models.EmailField(null=True, blank=True, unique=True)
@@ -49,8 +69,12 @@ class Employee(models.Model):
         db_table = 'employees'
         ordering = ['full_name']
 
+    @property
+    def display_employee_id(self):
+        return self.employee_id or EMPLOYEE_ID_NOT_APPLICABLE
+
     def __str__(self):
-        return f'{self.full_name} ({self.employee_id})'
+        return f'{self.full_name} ({self.display_employee_id})'
 
 
 @receiver(post_save, sender=Employee)

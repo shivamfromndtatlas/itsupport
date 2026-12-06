@@ -3,6 +3,8 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode, urljoin
 from urllib.request import ProxyHandler, Request, build_opener
 
+from .http_utils import upstream_error_detail
+
 
 class TeamViewerError(RuntimeError):
     def __init__(self, message, status_code=None):
@@ -47,15 +49,17 @@ class TeamViewerClient:
                 raw = response.read().decode('utf-8')
                 return response.status, json.loads(raw) if raw else {}
         except HTTPError as exc:
-            raw = exc.read().decode('utf-8')
+            raw = exc.read().decode('utf-8', 'replace')
             if exc.code == 401:
                 message = 'TeamViewer rejected the request. Re-enter and save the API token, then test again.'
             else:
-                message = raw or exc.reason or 'TeamViewer request failed.'
+                message = upstream_error_detail(raw, exc.reason) or 'TeamViewer request failed.'
                 message = f'TeamViewer returned HTTP {exc.code}: {message}'
             raise TeamViewerError(message, status_code=exc.code) from exc
-        except URLError as exc:
-            raise TeamViewerError(f'Could not reach TeamViewer: {exc.reason}') from exc
+        except (URLError, TimeoutError) as exc:
+            raise TeamViewerError(f'Could not reach TeamViewer: {getattr(exc, "reason", exc)}') from exc
+        except ValueError as exc:
+            raise TeamViewerError('TeamViewer returned a response that was not valid JSON.') from exc
 
     def get(self, path, params=None):
         return self._request('GET', path, params=params)

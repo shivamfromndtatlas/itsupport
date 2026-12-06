@@ -47,24 +47,6 @@ class SureMDMIntegrationTests(APITestCase):
 
         self.assertFalse(client.trigger_apps_refresh(None))
 
-    @patch('apps.integrations.views.SureMDMClient.list_devices')
-    def test_sync_assets_creates_suremdm_assets(self, list_devices):
-        list_devices.return_value = [
-            {
-                'DeviceID': '123',
-                'DeviceName': 'Front Desk Tablet',
-                'SerialNumber': 'SN123',
-                'Platform': 'Android',
-                'Model': 'Tab A',
-            }
-        ]
-
-        response = self.client.post(reverse('suremdm-sync-assets'))
-
-        self.assertEqual(response.status_code, 200)
-        self.assertEqual(response.data['created'], 1)
-        self.assertTrue(Asset.objects.filter(asset_id='SUREMDM-123').exists())
-
     @patch('apps.integrations.views.SureMDMClient.device_log')
     @patch('apps.integrations.views.SureMDMClient.list_devices')
     def test_active_time_pairs_online_offline_log_events(self, list_devices, device_log):

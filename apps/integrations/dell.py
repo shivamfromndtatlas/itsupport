@@ -17,6 +17,8 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode
 from urllib.request import ProxyHandler, Request, build_opener
 
+from .http_utils import upstream_error_detail
+
 TOKEN_PATH = '/auth/oauth/v2/token'
 ENTITLEMENTS_PATH = '/PROD/sbil/eapi/v5/asset-entitlements'
 COMPONENTS_PATH = '/PROD/sbil/eapi/v5/asset-components'
@@ -66,10 +68,12 @@ class DellClient:
             if exc.code in (400, 401):
                 message = 'Dell rejected the client credentials. Re-check the client ID and secret from TechDirect.'
             else:
-                message = f'Dell token request failed (HTTP {exc.code}): {detail[:200]}'
+                message = f'Dell token request failed (HTTP {exc.code}): {upstream_error_detail(detail, exc.reason)}'
             raise DellError(message, status_code=exc.code) from exc
         except (URLError, TimeoutError) as exc:
             raise DellError(f'Could not reach Dell to authenticate: {getattr(exc, "reason", exc)}') from exc
+        except ValueError as exc:
+            raise DellError('Dell returned a response that was not valid JSON.') from exc
 
         token = payload.get('access_token')
         if not token:
@@ -107,9 +111,11 @@ class DellClient:
                     'configuration) API. Warranty data is still available.',
                     status_code=exc.code,
                 ) from exc
-            raise DellError(f'Dell API returned HTTP {exc.code}: {detail[:200]}', status_code=exc.code) from exc
+            raise DellError(f'Dell API returned HTTP {exc.code}: {upstream_error_detail(detail, exc.reason)}', status_code=exc.code) from exc
         except (URLError, TimeoutError) as exc:
             raise DellError(f'Could not reach the Dell API: {getattr(exc, "reason", exc)}') from exc
+        except ValueError as exc:
+            raise DellError('Dell returned a response that was not valid JSON.') from exc
 
     def asset_entitlements(self, service_tags):
         tags = ','.join(t.strip() for t in service_tags if t and t.strip())

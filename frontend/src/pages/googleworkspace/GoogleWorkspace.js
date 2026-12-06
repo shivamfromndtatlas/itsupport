@@ -35,6 +35,7 @@ import ClearIcon from '@mui/icons-material/Clear';
 import CloseIcon from '@mui/icons-material/Close';
 import DownloadIcon from '@mui/icons-material/Download';
 import DevicesIcon from '@mui/icons-material/Devices';
+import FolderSharedIcon from '@mui/icons-material/FolderShared';
 import GoogleIcon from '@mui/icons-material/Google';
 import InsightsIcon from '@mui/icons-material/Insights';
 import RefreshIcon from '@mui/icons-material/Refresh';
@@ -447,6 +448,9 @@ function GoogleWorkspace() {
         <Stack direction="row" spacing={1}>
           <Button variant="outlined" size="small" startIcon={<DevicesIcon />} onClick={() => navigate('/google-workspace/devices')}>
             All devices
+          </Button>
+          <Button variant="outlined" size="small" startIcon={<FolderSharedIcon />} onClick={() => navigate('/google-workspace/drive-sharing')}>
+            Drive sharing
           </Button>
           <Button variant="outlined" size="small" startIcon={<SettingsIcon />} onClick={() => setConnectionsOpen(true)}>
             Domains

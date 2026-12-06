@@ -333,8 +333,38 @@ class SoftwareLicenseSerializer(serializers.ModelSerializer):
             for organisation in obj.organisations.all()
         ]
 
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        # Licence keys are secrets: only IT specialists and super admins see them.
+        request = self.context.get('request')
+        role = getattr(getattr(request, 'user', None), 'role', None)
+        if role not in ('it_specialist', 'super_admin'):
+            data.pop('license_key', None)
+        return data
+
     def create(self, validated_data):
         # Initialise available_seats to match total_seats on creation
         total = validated_data.get('total_seats', 1)
         validated_data.setdefault('available_seats', total)
         return super().create(validated_data)
+
+    def update(self, instance, validated_data):
+        from django.db import transaction
+
+        with transaction.atomic():
+            locked = SoftwareLicense.objects.select_for_update().get(pk=instance.pk)
+            instance = super().update(locked, validated_data)
+            # Keep available_seats consistent with the active allocations
+            # whenever the seat total or the unlimited flag changes.
+            if 'total_seats' in validated_data or 'is_unlimited' in validated_data:
+                active = instance.allocations.filter(status='active').count()
+                if not instance.is_unlimited and instance.total_seats < active:
+                    raise serializers.ValidationError({
+                        'total_seats': (
+                            f'{active} seats are currently allocated; revoke some '
+                            f'before lowering the total below that.'
+                        ),
+                    })
+                instance.available_seats = max(instance.total_seats - active, 0)
+                instance.save(update_fields=['available_seats'])
+        return instance

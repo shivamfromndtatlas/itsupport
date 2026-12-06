@@ -31,7 +31,10 @@ class OrganisationViewSet(viewsets.ModelViewSet):
     pagination_class = None
 
     def get_permissions(self):
-        if self.action in ('create', 'update', 'partial_update', 'destroy', 'add_members'):
+        if self.action in (
+            'create', 'update', 'partial_update', 'destroy', 'add_members',
+            'add_location', 'update_location', 'delete_location',
+        ):
             return [IsSuperAdmin()]
         return [IsAuthenticated()]
 

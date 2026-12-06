@@ -770,9 +770,11 @@ class AssetViewSet(viewsets.ModelViewSet):
             return [IsITSpecialistOrSuperAdmin()]
         if self.action in ('bulk_template', 'bulk_upload'):
             return [IsITSpecialistOrSuperAdmin()]
-        if self.action == 'dashboard_stats':
-            return [IsITOrHROrSuperAdmin()]
-        return [IsAuthenticated()]
+        if self.action in ('device_dashboard', 'refresh_support_info'):
+            # Both call out to SureMDM / vendor sites; refresh also writes.
+            return [IsITSpecialistOrSuperAdmin()]
+        # Asset records (including who holds them) are staff-only.
+        return [IsITOrHROrSuperAdmin()]
 
     @action(detail=False, methods=['get'], url_path='bulk-template')
     def bulk_template(self, request):
@@ -1227,4 +1229,4 @@ class SoftwareLicenseViewSet(viewsets.ModelViewSet):
     def get_permissions(self):
         if self.action in ('create', 'update', 'partial_update', 'destroy'):
             return [IsITSpecialistOrSuperAdmin()]
-        return [IsAuthenticated()]
+        return [IsITOrHROrSuperAdmin()]

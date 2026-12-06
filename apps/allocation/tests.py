@@ -2,6 +2,7 @@ from django.contrib.auth import get_user_model
 from django.test import TestCase
 from rest_framework.test import APIClient
 
+from apps.employees.base_org_assignment import skip_base_org_assignment
 from apps.employees.models import Employee
 from apps.inventory.models import Asset, AssetType, SoftwareLicense
 from apps.allocation.models import AssetAllocation, LicenseAllocation
@@ -41,11 +42,14 @@ class AssetAllocationDeleteTests(TestCase):
             status='assigned',
             organisation=self.client_org,
         )
-        self.employee = Employee.objects.create(
-            employee_id='E-100',
-            full_name='Test Employee',
-            official_email='employee@example.com',
-        )
+        # A client-org employee: created the way the organisation views add
+        # client members, without the automatic base-org membership.
+        with skip_base_org_assignment():
+            self.employee = Employee.objects.create(
+                employee_id='E-100',
+                full_name='Test Employee',
+                official_email='employee@example.com',
+            )
         self.employee.organisations.add(self.client_org)
         self.allocation = AssetAllocation.objects.create(
             asset=self.asset,

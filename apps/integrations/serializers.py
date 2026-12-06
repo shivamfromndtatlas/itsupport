@@ -17,6 +17,53 @@ from .models import (
 )
 
 
+def validate_https_url(value, label):
+    """Only https URLs with a host. Rejects other schemes (urllib would also
+    open file:// and ftp:// URLs) and embedded credentials."""
+    parsed = urlparse(value or '')
+    if parsed.scheme != 'https' or not parsed.hostname:
+        raise serializers.ValidationError(f'Enter a valid https:// {label}.')
+    if parsed.username or parsed.password:
+        raise serializers.ValidationError(f'Do not put credentials in the {label}.')
+    return parsed
+
+
+def _origin(url):
+    parsed = urlparse(url or '')
+    return (parsed.scheme.lower(), (parsed.hostname or '').lower(), parsed.port)
+
+
+class CredentialHostGuardMixin:
+    """Stored secrets may only be sent to the host they were entered for.
+
+    On update, a blank secret means "keep the stored one". If a URL field is
+    moved to a different host while a stored secret is kept that way, the
+    secret would be sent to the new host on the next call, so the user must
+    re-enter it instead.
+    """
+
+    url_fields = ()
+    secret_fields = ()
+
+    def _guard_credential_host(self, instance, validated_data):
+        moved = [
+            field for field in self.url_fields
+            if field in validated_data
+            and _origin(validated_data[field]) != _origin(getattr(instance, field))
+        ]
+        if not moved:
+            return
+        kept = [
+            field for field in self.secret_fields
+            if getattr(instance, field) and not validated_data.get(field)
+        ]
+        if kept:
+            raise serializers.ValidationError({
+                field: 'Re-enter this credential: the connection URL now points at a different host.'
+                for field in kept
+            })
+
+
 DOMAIN_PATTERN = re.compile(r'^(?=.{4,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$')
 
 
@@ -113,7 +160,10 @@ class GoogleWorkspaceConnectionSerializer(serializers.ModelSerializer):
         return super().update(instance, validated_data)
 
 
-class DellSupportConnectionSerializer(serializers.ModelSerializer):
+class DellSupportConnectionSerializer(CredentialHostGuardMixin, serializers.ModelSerializer):
+    url_fields = ('base_url',)
+    secret_fields = ('client_secret',)
+
     client_secret = serializers.CharField(write_only=True, required=False, allow_blank=True)
     has_client_secret = serializers.SerializerMethodField()
 
@@ -146,12 +196,11 @@ class DellSupportConnectionSerializer(serializers.ModelSerializer):
         return bool(obj.client_secret)
 
     def validate_base_url(self, value):
-        parsed = urlparse(value)
-        if not parsed.scheme or not parsed.netloc:
-            raise serializers.ValidationError('Enter a valid Dell API gateway URL.')
+        parsed = validate_https_url(value, 'Dell API gateway URL')
         return f'{parsed.scheme}://{parsed.netloc}'
 
     def update(self, instance, validated_data):
+        self._guard_credential_host(instance, validated_data)
         if validated_data.get('client_secret') == '':
             validated_data.pop('client_secret')
         # Any credential change invalidates the cached token.
@@ -161,7 +210,10 @@ class DellSupportConnectionSerializer(serializers.ModelSerializer):
         return super().update(instance, validated_data)
 
 
-class TeamViewerConnectionSerializer(serializers.ModelSerializer):
+class TeamViewerConnectionSerializer(CredentialHostGuardMixin, serializers.ModelSerializer):
+    url_fields = ('base_url',)
+    secret_fields = ('api_token',)
+
     api_token = serializers.CharField(write_only=True, required=False, allow_blank=True)
     has_api_token = serializers.SerializerMethodField()
 
@@ -196,18 +248,20 @@ class TeamViewerConnectionSerializer(serializers.ModelSerializer):
         return bool(obj.api_token)
 
     def validate_base_url(self, value):
-        parsed = urlparse(value)
-        if not parsed.scheme or not parsed.netloc:
-            raise serializers.ValidationError('Enter a valid TeamViewer API URL.')
+        validate_https_url(value, 'TeamViewer API URL')
         return value.rstrip('/')
 
     def update(self, instance, validated_data):
+        self._guard_credential_host(instance, validated_data)
         if validated_data.get('api_token') == '':
             validated_data.pop('api_token')
         return super().update(instance, validated_data)
 
 
-class SynthesiaConnectionSerializer(serializers.ModelSerializer):
+class SynthesiaConnectionSerializer(CredentialHostGuardMixin, serializers.ModelSerializer):
+    url_fields = ('base_url',)
+    secret_fields = ('api_key',)
+
     api_key = serializers.CharField(write_only=True, required=False, allow_blank=True)
     has_api_key = serializers.SerializerMethodField()
 
@@ -253,12 +307,11 @@ class SynthesiaConnectionSerializer(serializers.ModelSerializer):
         return bool(obj.api_key)
 
     def validate_base_url(self, value):
-        parsed = urlparse(value)
-        if not parsed.scheme or not parsed.netloc:
-            raise serializers.ValidationError('Enter a valid Synthesia API URL.')
+        validate_https_url(value, 'Synthesia API URL')
         return value.rstrip('/')
 
     def update(self, instance, validated_data):
+        self._guard_credential_host(instance, validated_data)
         if validated_data.get('api_key') == '':
             validated_data.pop('api_key')
         if 'credits_used_override' in validated_data and validated_data['credits_used_override'] != instance.credits_used_override:
@@ -286,7 +339,10 @@ class SynthesiaInvoiceSerializer(serializers.ModelSerializer):
         return value
 
 
-class TrellixConnectionSerializer(serializers.ModelSerializer):
+class TrellixConnectionSerializer(CredentialHostGuardMixin, serializers.ModelSerializer):
+    url_fields = ('base_url', 'auth_url')
+    secret_fields = ('client_secret', 'api_key')
+
     client_secret = serializers.CharField(write_only=True, required=False, allow_blank=True)
     api_key = serializers.CharField(write_only=True, required=False, allow_blank=True)
     has_client_secret = serializers.SerializerMethodField()
@@ -333,18 +389,15 @@ class TrellixConnectionSerializer(serializers.ModelSerializer):
         return bool(obj.api_key)
 
     def validate_base_url(self, value):
-        parsed = urlparse(value)
-        if not parsed.scheme or not parsed.netloc:
-            raise serializers.ValidationError('Enter a valid Trellix API URL.')
+        validate_https_url(value, 'Trellix API URL')
         return value.rstrip('/')
 
     def validate_auth_url(self, value):
-        parsed = urlparse(value)
-        if not parsed.scheme or not parsed.netloc:
-            raise serializers.ValidationError('Enter a valid Trellix token URL.')
+        validate_https_url(value, 'Trellix token URL')
         return value
 
     def update(self, instance, validated_data):
+        self._guard_credential_host(instance, validated_data)
         if validated_data.get('client_secret') == '':
             validated_data.pop('client_secret')
         if validated_data.get('api_key') == '':
@@ -352,7 +405,10 @@ class TrellixConnectionSerializer(serializers.ModelSerializer):
         return super().update(instance, validated_data)
 
 
-class SureMDMConnectionSerializer(serializers.ModelSerializer):
+class SureMDMConnectionSerializer(CredentialHostGuardMixin, serializers.ModelSerializer):
+    url_fields = ('base_url',)
+    secret_fields = ('password', 'api_key')
+
     password = serializers.CharField(write_only=True, required=False, allow_blank=True)
     api_key = serializers.CharField(write_only=True, required=False, allow_blank=True)
     has_password = serializers.SerializerMethodField()
@@ -395,9 +451,7 @@ class SureMDMConnectionSerializer(serializers.ModelSerializer):
         return bool(obj.api_key)
 
     def validate_base_url(self, value):
-        parsed = urlparse(value)
-        if not parsed.scheme or not parsed.netloc:
-            raise serializers.ValidationError('Enter a valid SureMDM URL.')
+        parsed = validate_https_url(value, 'SureMDM URL')
 
         base_url = f'{parsed.scheme}://{parsed.netloc}'
         if parsed.path.rstrip('/').endswith('/api'):
@@ -405,6 +459,7 @@ class SureMDMConnectionSerializer(serializers.ModelSerializer):
         return f'{base_url}/api'
 
     def update(self, instance, validated_data):
+        self._guard_credential_host(instance, validated_data)
         if validated_data.get('password') == '':
             validated_data.pop('password')
         if validated_data.get('api_key') == '':

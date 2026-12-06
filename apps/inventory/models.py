@@ -84,7 +84,7 @@ class Asset(models.Model):
         blank=True,
         related_name='assets',
     )
-    asset_type = models.ForeignKey(AssetType, on_delete=models.CASCADE, related_name='assets')
+    asset_type = models.ForeignKey(AssetType, on_delete=models.PROTECT, related_name='assets')
     serial_number = models.CharField(max_length=200, blank=True)
     status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='available')
     purchase_date = models.DateField(null=True, blank=True)
@@ -102,6 +102,29 @@ class Asset(models.Model):
 
     def __str__(self):
         return f'{self.asset_id} - {self.asset_type.name}'
+
+    AVAILABILITY_LABELS = {
+        'available': 'In Stock',
+        'assigned': 'Issued',
+        'maintenance': 'Under Repair',
+        'retired': 'Retired',
+    }
+
+    def set_status(self, status, availability=None):
+        """Change the core status and the "Availability Status" attribute together.
+
+        save() re-derives `status` from attribute_values["10"], so setting
+        `asset.status` alone gets silently reverted by a stale attribute
+        (e.g. an allocated asset snapping back to 'available'). Always change
+        status through this method, then save both fields.
+        """
+        label = availability or self.AVAILABILITY_LABELS.get(status)
+        values = dict(self.attribute_values or {})
+        if label:
+            values['10'] = label
+            values['Availability Status'] = label
+        self.attribute_values = values
+        self.status = status
 
     def save(self, *args, **kwargs):
         # 1. Handle Django's update_fields to include synced fields

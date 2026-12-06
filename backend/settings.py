@@ -2,13 +2,57 @@ import os
 from pathlib import Path
 from datetime import timedelta
 
+from django.core.exceptions import ImproperlyConfigured
+
 BASE_DIR = Path(__file__).resolve().parent.parent
 
-SECRET_KEY = 'django-insecure-h&3)cf310$x9^=&l8d!fs0wif_wu1or=m(#nc5qoo2u9i2-#q9'
 
-DEBUG = True
+def _load_env_file(path):
+    """Load KEY=VALUE lines from a local .env file into os.environ.
 
-ALLOWED_HOSTS = ['*']
+    Real environment variables win over the file. The file is gitignored;
+    see .env.example for the variables it should define.
+    """
+    if not path.exists():
+        return
+    for raw in path.read_text(encoding='utf-8').splitlines():
+        line = raw.strip()
+        if not line or line.startswith('#') or '=' not in line:
+            continue
+        key, value = line.split('=', 1)
+        key, value = key.strip(), value.strip()
+        if len(value) >= 2 and value[0] == value[-1] and value[0] in ('"', "'"):
+            value = value[1:-1]
+        os.environ.setdefault(key, value)
+
+
+def _env_bool(name, default):
+    return os.environ.get(name, str(default)).strip().lower() in ('1', 'true', 'yes', 'on')
+
+
+def _env_list(name, default=''):
+    return [item.strip() for item in os.environ.get(name, default).split(',') if item.strip()]
+
+
+_load_env_file(BASE_DIR / '.env')
+
+DEBUG = _env_bool('DJANGO_DEBUG', False)
+
+SECRET_KEY = os.environ.get('DJANGO_SECRET_KEY', '')
+if not SECRET_KEY:
+    if not DEBUG:
+        raise ImproperlyConfigured('DJANGO_SECRET_KEY must be set when DJANGO_DEBUG is off.')
+    # Development-only fallback; never used once DEBUG is off.
+    SECRET_KEY = 'django-insecure-dev-only-key-do-not-use-in-production'
+
+ALLOWED_HOSTS = _env_list('DJANGO_ALLOWED_HOSTS', 'localhost,127.0.0.1')
+
+# Key used to encrypt integration credentials stored in the database
+# (apps.integrations.fields.EncryptedTextField). Generate one with:
+#   python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
+# Keep it stable: rotating it makes stored credentials unreadable.
+FIELD_ENCRYPTION_KEY = os.environ.get('FIELD_ENCRYPTION_KEY', '')
+
 
 INSTALLED_APPS = [
     'django.contrib.admin',
@@ -66,16 +110,16 @@ WSGI_APPLICATION = 'backend.wsgi.application'
 DATABASES = {
     'default': {
         'ENGINE': 'django.db.backends.mysql',
-        'NAME': 'it_support_db',
-        'USER': 'it_support_user',
-        'PASSWORD': 'ITSupport@2024',
-        'HOST': 'localhost',
-        'PORT': '3306',
+        'NAME': os.environ.get('DB_NAME', 'it_support_db'),
+        'USER': os.environ.get('DB_USER', 'it_support_user'),
+        'PASSWORD': os.environ.get('DB_PASSWORD', ''),
+        'HOST': os.environ.get('DB_HOST', 'localhost'),
+        'PORT': os.environ.get('DB_PORT', '3306'),
         'OPTIONS': {
             'charset': 'utf8mb4',
         },
         'TEST': {
-            'NAME': 'test_it_support_db',
+            'NAME': os.environ.get('DB_TEST_NAME', 'test_it_support_db'),
         },
     }
 }
@@ -90,24 +134,22 @@ REST_FRAMEWORK = {
         'rest_framework.permissions.IsAuthenticated',
     ),
     'DEFAULT_PAGINATION_CLASS': None,
+    'EXCEPTION_HANDLER': 'backend.exceptions.api_exception_handler',
     'PAGE_SIZE': None,
 }
 
 SIMPLE_JWT = {
+    'SIGNING_KEY': os.environ.get('JWT_SIGNING_KEY') or SECRET_KEY,
     'ACCESS_TOKEN_LIFETIME': timedelta(hours=8),
     'REFRESH_TOKEN_LIFETIME': timedelta(days=7),
     'AUTH_HEADER_TYPES': ('Bearer',),
 }
 
-CORS_ALLOWED_ORIGINS = [
-    'http://localhost:3000',
-    'http://localhost:3001',
-    'http://localhost:5173',
-    'http://127.0.0.1:3000',
-    'http://127.0.0.1:3001',
-    'http://127.0.0.1:5173',
-    'http://192.168.1.11:3000',
-]
+CORS_ALLOWED_ORIGINS = _env_list(
+    'CORS_ALLOWED_ORIGINS',
+    'http://localhost:3000,http://localhost:3001,http://localhost:5173,'
+    'http://127.0.0.1:3000,http://127.0.0.1:3001,http://127.0.0.1:5173',
+)
 CORS_ALLOW_CREDENTIALS = True
 CSRF_TRUSTED_ORIGINS = CORS_ALLOWED_ORIGINS
 
@@ -132,6 +174,12 @@ MEDIA_URL = '/media/'
 MEDIA_ROOT = BASE_DIR / 'media'
 
 DEFAULT_AUTO_FIELD = 'django.db.models.BigAutoField'
+
+if not DEBUG:
+    SECURE_PROXY_SSL_HEADER = ('HTTP_X_FORWARDED_PROTO', 'https')
+    SESSION_COOKIE_SECURE = _env_bool('DJANGO_SECURE_COOKIES', True)
+    CSRF_COOKIE_SECURE = _env_bool('DJANGO_SECURE_COOKIES', True)
+    SECURE_CONTENT_TYPE_NOSNIFF = True
 
 # SureMDM device-location addresses: when SureMDM's own payload has no resolved
 # address, reverse-geocode the coordinates via OpenStreetMap Nominatim (results

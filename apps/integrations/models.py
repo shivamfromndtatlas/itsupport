@@ -1,4 +1,11 @@
+from django.conf import settings
 from django.db import models
+
+from .fields import EncryptedTextField
+
+
+# Credential fields (secrets, API keys, tokens, service-account keys) use
+# EncryptedTextField: encrypted at rest with settings.FIELD_ENCRYPTION_KEY.
 
 
 class TrellixConnection(models.Model):
@@ -7,8 +14,8 @@ class TrellixConnection(models.Model):
     tenant_name = models.CharField(max_length=200, blank=True)
     tenant_id = models.CharField(max_length=100, blank=True)
     client_id = models.CharField(max_length=200, blank=True)
-    client_secret = models.CharField(max_length=500, blank=True)
-    api_key = models.CharField(max_length=500, blank=True)
+    client_secret = EncryptedTextField(blank=True)
+    api_key = EncryptedTextField(blank=True)
     scope = models.CharField(max_length=500, blank=True, default='epo.device.r epo.evt.r')
     is_active = models.BooleanField(default=True)
     last_tested_at = models.DateTimeField(null=True, blank=True)
@@ -28,7 +35,7 @@ class TrellixConnection(models.Model):
 class SynthesiaConnection(models.Model):
     name = models.CharField(max_length=200, blank=True, help_text='Label for this Synthesia workspace, e.g. ATLAS.')
     base_url = models.URLField(default='https://api.synthesia.io/v2')
-    api_key = models.CharField(max_length=500, blank=True)
+    api_key = EncryptedTextField(blank=True)
     is_active = models.BooleanField(default=True)
     last_tested_at = models.DateTimeField(null=True, blank=True)
     last_test_status = models.CharField(max_length=20, blank=True)
@@ -91,7 +98,7 @@ class SynthesiaInvoice(models.Model):
 class TeamViewerConnection(models.Model):
     name = models.CharField(max_length=200, blank=True, help_text='Label for this TeamViewer token, e.g. which account it belongs to.')
     base_url = models.URLField(default='https://webapi.teamviewer.com/api/v1')
-    api_token = models.CharField(max_length=500, blank=True)
+    api_token = EncryptedTextField(blank=True)
     is_active = models.BooleanField(default=True)
     last_tested_at = models.DateTimeField(null=True, blank=True)
     last_test_status = models.CharField(max_length=20, blank=True)
@@ -120,10 +127,10 @@ class DellSupportConnection(models.Model):
         help_text='Dell API gateway. US: apigtwb2c.us.dell.com, EU: apigtwb2c.eu.dell.com',
     )
     client_id = models.CharField(max_length=200, blank=True)
-    client_secret = models.CharField(max_length=500, blank=True)
+    client_secret = EncryptedTextField(blank=True)
     is_active = models.BooleanField(default=True)
     # Cached OAuth2 bearer token (client_credentials grant, ~1h lifetime).
-    access_token = models.CharField(max_length=2000, blank=True)
+    access_token = EncryptedTextField(blank=True)
     token_expires_at = models.DateTimeField(null=True, blank=True)
     last_tested_at = models.DateTimeField(null=True, blank=True)
     last_test_status = models.CharField(max_length=20, blank=True)
@@ -152,7 +159,7 @@ class GoogleWorkspaceConnection(models.Model):
     domain = models.CharField(max_length=253, unique=True, help_text='Primary or secondary domain, e.g. example.com.')
     label = models.CharField(max_length=200, blank=True)
     admin_email = models.EmailField(help_text='Super admin the service account impersonates.')
-    service_account_json = models.TextField(blank=True)
+    service_account_json = EncryptedTextField(blank=True)
     # Denormalised from the key so the UI can show which client ID to
     # authorise in the Admin console (it asks for the numeric ID, not the
     # email) without ever exposing the private key.
@@ -174,11 +181,104 @@ class GoogleWorkspaceConnection(models.Model):
         return f'Google Workspace ({self.domain})'
 
 
+class DriveSharingScan(models.Model):
+    """
+    One pass over every connected domain's Drive: each user's owned files plus every shared
+    drive. The shares it finds replace those of the previous completed scan.
+    """
+
+    STATUS_CHOICES = [('running', 'Running'), ('completed', 'Completed'), ('failed', 'Failed')]
+
+    status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='running')
+    started_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL, related_name='+'
+    )
+    started_at = models.DateTimeField(auto_now_add=True)
+    finished_at = models.DateTimeField(null=True, blank=True)
+    users_total = models.PositiveIntegerField(default=0)
+    users_scanned = models.PositiveIntegerField(default=0)
+    shared_drives_scanned = models.PositiveIntegerField(default=0)
+    shares_found = models.PositiveIntegerField(default=0)
+    # [{"target": "user@x.com" | "Shared drive: Finance", "error": "..."}], capped.
+    errors = models.JSONField(default=list, blank=True)
+    message = models.TextField(blank=True)
+
+    class Meta:
+        db_table = 'google_drive_sharing_scans'
+        ordering = ['-started_at']
+
+
+class DriveShare(models.Model):
+    """One sharing entry (a permission) on a Drive item, as seen by a scan. The owner's own entry is never stored."""
+
+    AUDIENCE_CHOICES = [('internal', 'Internal'), ('external', 'External'), ('anyone', 'Anyone with the link')]
+
+    scan = models.ForeignKey(DriveSharingScan, on_delete=models.CASCADE, related_name='shares')
+    connection = models.ForeignKey(GoogleWorkspaceConnection, on_delete=models.CASCADE, related_name='+')
+    file_id = models.CharField(max_length=200)
+    file_name = models.CharField(max_length=500, blank=True)
+    mime_type = models.CharField(max_length=200, blank=True)
+    web_view_link = models.URLField(max_length=1000, blank=True)
+    modified_at = models.DateTimeField(null=True, blank=True)
+    # My Drive items have an owner; shared drive items (and the drives themselves) don't.
+    owner_email = models.CharField(max_length=254, blank=True)
+    shared_drive_id = models.CharField(max_length=200, blank=True)
+    shared_drive_name = models.CharField(max_length=500, blank=True)
+    is_shared_drive_member = models.BooleanField(default=False, help_text='A member of the shared drive itself.')
+    permission_id = models.CharField(max_length=200)
+    permission_type = models.CharField(max_length=20)  # user, group, domain, anyone
+    role = models.CharField(max_length=30)
+    email = models.CharField(max_length=254, blank=True)
+    domain = models.CharField(max_length=253, blank=True)
+    display_name = models.CharField(max_length=300, blank=True)
+    audience = models.CharField(max_length=20, choices=AUDIENCE_CHOICES)
+    discoverable = models.BooleanField(default=False)
+    inherited = models.BooleanField(default=False)
+    inherited_from = models.CharField(max_length=200, blank=True)
+    revoked_at = models.DateTimeField(null=True, blank=True)
+    revoked_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL, related_name='+'
+    )
+
+    class Meta:
+        db_table = 'google_drive_shares'
+        ordering = ['file_name', 'id']
+        indexes = [
+            models.Index(fields=['scan', 'audience']),
+            models.Index(fields=['file_id']),
+        ]
+
+
+class DriveShareRevocation(models.Model):
+    """Audit trail of every removal attempted from the portal, kept after the share rows are replaced."""
+
+    connection = models.ForeignKey(GoogleWorkspaceConnection, null=True, on_delete=models.SET_NULL, related_name='+')
+    file_id = models.CharField(max_length=200)
+    file_name = models.CharField(max_length=500, blank=True)
+    owner_email = models.CharField(max_length=254, blank=True)
+    shared_drive_name = models.CharField(max_length=500, blank=True)
+    permission_id = models.CharField(max_length=200)
+    permission_type = models.CharField(max_length=20)
+    role = models.CharField(max_length=30)
+    shared_with = models.CharField(max_length=300, blank=True)
+    audience = models.CharField(max_length=20)
+    succeeded = models.BooleanField(default=False)
+    message = models.TextField(blank=True)
+    revoked_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL, related_name='+'
+    )
+    revoked_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        db_table = 'google_drive_share_revocations'
+        ordering = ['-revoked_at']
+
+
 class SureMDMConnection(models.Model):
     base_url = models.URLField(default='https://suremdm.42gears.com/api')
     username = models.CharField(max_length=200, blank=True)
-    password = models.CharField(max_length=500, blank=True)
-    api_key = models.CharField(max_length=500, blank=True)
+    password = EncryptedTextField(blank=True)
+    api_key = EncryptedTextField(blank=True)
     is_active = models.BooleanField(default=True)
     last_tested_at = models.DateTimeField(null=True, blank=True)
     last_test_status = models.CharField(max_length=20, blank=True)

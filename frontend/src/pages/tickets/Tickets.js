@@ -322,13 +322,13 @@ function Tickets() {
                         <ListItem key={i} alignItems="flex-start" disablePadding sx={{ mb: 1.5 }}>
                           <ListItemAvatar>
                             <Avatar sx={{ width: 30, height: 30, fontSize: 12, bgcolor: 'primary.main' }}>
-                              {(c.author_name || c.author || 'U')[0].toUpperCase()}
+                              {(c.commented_by_name || c.author_name || 'U')[0].toUpperCase()}
                             </Avatar>
                           </ListItemAvatar>
                           <ListItemText
                             primary={
                               <Typography variant="caption" fontWeight={600}>
-                                {c.author_name || c.author || 'Unknown'}
+                                {c.commented_by_name || c.author_name || 'Unknown'}
                               </Typography>
                             }
                             secondary={

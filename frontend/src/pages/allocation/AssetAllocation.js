@@ -371,17 +371,21 @@ function AssetAllocation() {
   };
 
   const handlePrintQR = () => {
-    const printWindow = window.open('', '_blank');
     const svgEl = qrRef.current?.querySelector('svg');
     if (!svgEl) return;
+    const printWindow = window.open('', '_blank');
+    if (!printWindow) return;
     const svgContent = svgEl.outerHTML;
+    const escapeHtml = (value) => String(value ?? '').replace(/[&<>"']/g, (ch) => (
+      { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]
+    ));
     const scriptClose = String.fromCharCode(60) + '/script>';
     const scriptTag = '<script>window.onload=()=>{window.print();window.close();}' + scriptClose;
     printWindow.document.write(
       '<html><head><title>Asset QR Label</title>' +
       '<style>body{font-family:sans-serif;text-align:center;padding:20px;}h2{margin-bottom:8px;}</style>' +
       '</head><body>' +
-      '<h2>Asset: ' + qrDialog.asset + '</h2>' +
+      '<h2>Asset: ' + escapeHtml(qrDialog.asset) + '</h2>' +
       svgContent +
       scriptTag +
       '</body></html>'

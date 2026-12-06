@@ -1,9 +1,8 @@
 from rest_framework import status, viewsets
 from rest_framework.decorators import action
-from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 
-from apps.users.permissions import IsHROrSuperAdmin
+from apps.users.permissions import IsHROrSuperAdmin, IsITOrHROrSuperAdmin
 
 from . import alias_rules
 from .models import Employee
@@ -62,7 +61,9 @@ class EmployeeViewSet(viewsets.ModelViewSet):
     def get_permissions(self):
         if self.action in ('create', 'update', 'partial_update', 'destroy'):
             return [IsHROrSuperAdmin()]
-        return [IsAuthenticated()]
+        # Employee records hold personal contact details and asset history:
+        # staff only, never the plain `employee` role.
+        return [IsITOrHROrSuperAdmin()]
 
     @action(detail=False, methods=['get'], url_path='alias-suggestions', url_name='alias-suggestions')
     def alias_suggestions(self, request):
@@ -94,7 +95,7 @@ class EmployeeViewSet(viewsets.ModelViewSet):
         organisations = list(employee.organisations.all().order_by('-is_base', 'name'))
         profiles = {profile.organisation_id: profile for profile in employee.organisation_profiles.all()}
         primary_profile = next((profiles.get(org.id) for org in organisations if org and not org.is_base and profiles.get(org.id)), None)
-        profile_employee_id = primary_profile.employee_code if primary_profile and primary_profile.employee_code else employee.employee_id
+        profile_employee_id = primary_profile.employee_code if primary_profile and primary_profile.employee_code else employee.display_employee_id
         profile_full_name = primary_profile.full_name if primary_profile and primary_profile.full_name else employee.full_name
         profile_alias_name = primary_profile.alias_name if primary_profile and primary_profile.alias_name else employee.alias_name
         profile_email = primary_profile.official_email if primary_profile and primary_profile.official_email else employee.official_email
