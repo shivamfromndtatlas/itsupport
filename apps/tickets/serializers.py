@@ -16,7 +16,9 @@ class TicketCommentSerializer(serializers.ModelSerializer):
             'comment',
             'created_at',
         ]
-        read_only_fields = ['id', 'commented_by', 'commented_by_name', 'created_at']
+        # The ticket is set from the URL (POST /tickets/<id>/comments/) and can't be
+        # changed afterwards, so a comment can't be moved onto someone else's ticket.
+        read_only_fields = ['id', 'ticket', 'commented_by', 'commented_by_name', 'created_at']
 
 
 class TicketSerializer(serializers.ModelSerializer):

@@ -1,26 +1,64 @@
 import io
 
 import qrcode
+from django.core.exceptions import ValidationError as DjangoValidationError
 from django.core.files.base import ContentFile
 from django.db import transaction
 from django.utils import timezone
 from rest_framework import status, viewsets
 from rest_framework.decorators import action, api_view, permission_classes
-from rest_framework.permissions import AllowAny, IsAuthenticated
+from rest_framework.exceptions import ValidationError
 from rest_framework.response import Response
 
 from apps.inventory.models import Asset, SoftwareLicense
-from apps.users.permissions import IsITSpecialistOrSuperAdmin
+from apps.users.permissions import IsITOrHROrSuperAdmin, IsITSpecialistOrSuperAdmin
 
 from .models import AssetAllocation, LicenseAllocation
 from .serializers import AssetAllocationSerializer, LicenseAllocationSerializer
+
+
+BLOCKED_ASSET_STATUSES = {
+    'retired': 'This asset is retired and cannot be allocated.',
+    'maintenance': 'This asset is under repair; recover it to stock before allocating it.',
+}
+
+
+def full_clean_or_400(instance):
+    """Model validation errors as a DRF 400 instead of an unhandled 500."""
+    try:
+        instance.full_clean()
+    except DjangoValidationError as exc:
+        raise ValidationError(exc.message_dict if hasattr(exc, 'error_dict') else exc.messages)
+
+
+def lock_asset_for_allocation(asset_id):
+    """Lock the asset row and make sure nobody else holds it.
+
+    Must run inside transaction.atomic(): the row lock serialises concurrent
+    allocations of the same asset (MySQL has no partial unique constraint to
+    enforce "one active allocation per asset" in the schema).
+    """
+    asset = Asset.objects.select_for_update().get(pk=asset_id)
+    message = BLOCKED_ASSET_STATUSES.get(asset.status)
+    if message:
+        raise ValidationError({'asset': message})
+    holder = (
+        AssetAllocation.objects.filter(asset=asset, status='active')
+        .select_related('employee')
+        .first()
+    )
+    if holder:
+        raise ValidationError({
+            'asset': f'This asset is already allocated to {holder.employee.full_name}. Recover it first.',
+        })
+    return asset
 
 
 def generate_qr_code(allocation):
     """Generate a QR code PNG for an AssetAllocation and attach it to the instance."""
     qr_data = (
         f"ASSET:{allocation.asset.asset_id}"
-        f"|EMP:{allocation.employee.employee_id}"
+        f"|EMP:{allocation.employee.display_employee_id}"
         f"|DATE:{allocation.assigned_date}"
         f"|UUID:{allocation.qr_uuid}"
     )
@@ -53,45 +91,44 @@ class AssetAllocationViewSet(viewsets.ModelViewSet):
     def get_permissions(self):
         if self.action in ('create', 'update', 'partial_update', 'destroy', 'recover'):
             return [IsITSpecialistOrSuperAdmin()]
-        return [IsAuthenticated()]
+        return [IsITOrHROrSuperAdmin()]
 
     def perform_create(self, serializer):
         with transaction.atomic():
-            allocation = AssetAllocation(**serializer.validated_data)
+            asset = lock_asset_for_allocation(serializer.validated_data['asset'].pk)
+            allocation = AssetAllocation(**{**serializer.validated_data, 'asset': asset})
             allocation.assigned_by = self.request.user
             allocation.status = 'active'
-            allocation.full_clean()
+            full_clean_or_400(allocation)
             allocation.save()
             # Generate QR code
             generate_qr_code(allocation)
             allocation.save()
-            # Update asset status
-            asset = allocation.asset
-            asset.status = 'assigned'
-            asset.save(update_fields=['status'])
+            asset.set_status('assigned')
+            asset.save(update_fields=['status', 'attribute_values'])
+        serializer.instance = allocation
 
     def perform_update(self, serializer):
+        new_asset = serializer.validated_data.get('asset')
+        if new_asset is not None and new_asset.pk != serializer.instance.asset_id:
+            raise ValidationError({
+                'asset': 'The asset of an allocation cannot be changed. Recover it and create a new allocation.',
+            })
         with transaction.atomic():
-            old_allocation = self.get_object()
-            old_asset = old_allocation.asset
-            old_status = old_allocation.status
-
             allocation = serializer.save()
-            allocation.full_clean()
-            allocation.save()
+            full_clean_or_400(allocation)
 
-            old_asset_id = getattr(old_asset, 'id', None)
-            if old_status == 'active' and old_asset_id:
-                if old_asset_id != allocation.asset_id:
-                    old_asset.status = 'available'
-                    old_asset.save(update_fields=['status'])
-
-            if allocation.status == 'active':
-                allocation.asset.status = 'assigned'
-                allocation.asset.save(update_fields=['status'])
-            elif allocation.status == 'recovered':
-                allocation.asset.status = 'available'
-                allocation.asset.save(update_fields=['status'])
+    def perform_destroy(self, instance):
+        with transaction.atomic():
+            was_active = instance.status == 'active'
+            asset_id = instance.asset_id
+            instance.delete()
+            if was_active:
+                # Deleting a live allocation hands the asset back to stock.
+                asset = Asset.objects.select_for_update().get(pk=asset_id)
+                if not AssetAllocation.objects.filter(asset=asset, status='active').exists():
+                    asset.set_status('available')
+                    asset.save(update_fields=['status', 'attribute_values'])
 
     @action(detail=True, methods=['post'], url_path='recover')
     def recover(self, request, pk=None):
@@ -100,12 +137,6 @@ class AssetAllocationViewSet(viewsets.ModelViewSet):
         """
         allocation = self.get_object()
 
-        if allocation.status == 'recovered':
-            return Response(
-                {'detail': 'Allocation is already recovered.'},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
-
         condition_value = str(request.data.get('condition') or '').strip() or 'Good'
         condition_normalized = condition_value.lower()
         is_ok_condition = condition_normalized in {'good', 'ok', 'okay', 'fair'}
@@ -113,12 +144,19 @@ class AssetAllocationViewSet(viewsets.ModelViewSet):
         asset_status = 'available' if is_ok_condition else 'maintenance'
 
         with transaction.atomic():
+            # Lock the row so two simultaneous recovers can't both run.
+            allocation = AssetAllocation.objects.select_for_update().get(pk=allocation.pk)
+            if allocation.status == 'recovered':
+                return Response(
+                    {'detail': 'Allocation is already recovered.'},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
             allocation.status = 'recovered'
             allocation.recovered_by = request.user
             allocation.recovered_date = timezone.now().date()
             allocation.save(update_fields=['status', 'recovered_by', 'recovered_date'])
 
-            asset = allocation.asset
+            asset = Asset.objects.select_for_update().get(pk=allocation.asset_id)
             attribute_values = dict(asset.attribute_values or {})
             condition_label = 'Good' if condition_normalized in {'good', 'ok', 'okay'} else 'Fair' if condition_normalized == 'fair' else condition_value
             attribute_values['condition'] = condition_label
@@ -126,9 +164,8 @@ class AssetAllocationViewSet(viewsets.ModelViewSet):
             attribute_values['Availability Status'] = availability_value
 
             # Return asset to the right pool based on condition
-            asset = allocation.asset
-            asset.status = asset_status
             asset.attribute_values = attribute_values
+            asset.set_status(asset_status, availability=availability_value)
             asset.save(update_fields=['status', 'attribute_values'])
 
         return Response(
@@ -140,23 +177,6 @@ class AssetAllocationViewSet(viewsets.ModelViewSet):
             },
             status=status.HTTP_200_OK,
         )
-
-    def destroy(self, request, *args, **kwargs):
-        """
-        Delete an allocation. If it is still active, release the asset back to available.
-        """
-        with transaction.atomic():
-            allocation = self.get_object()
-            asset = allocation.asset
-            should_release_asset = allocation.status == 'active'
-            allocation.delete()
-
-            if should_release_asset:
-                asset.status = 'available'
-                asset.save(update_fields=['status'])
-
-        return Response(status=status.HTTP_204_NO_CONTENT)
-
 
 class LicenseAllocationViewSet(viewsets.ModelViewSet):
     """
@@ -186,28 +206,47 @@ class LicenseAllocationViewSet(viewsets.ModelViewSet):
             'assign_devices',
         ):
             return [IsITSpecialistOrSuperAdmin()]
-        return [IsAuthenticated()]
+        return [IsITOrHROrSuperAdmin()]
 
     def perform_create(self, serializer):
-        license_obj = serializer.validated_data['license']
-        if not license_obj.is_unlimited and license_obj.available_seats <= 0:
-            from rest_framework.exceptions import ValidationError
-            raise ValidationError('No available seats for this licence.')
-        allocation = LicenseAllocation(**serializer.validated_data)
-        allocation.assigned_by = self.request.user
-        allocation.status = 'active'
-        allocation.full_clean()
-        allocation.save()
-        if not license_obj.is_unlimited:
-            # Decrement available seats
-            license_obj.available_seats -= 1
-            license_obj.save(update_fields=['available_seats'])
+        data = serializer.validated_data
+        with transaction.atomic():
+            # Lock the licence row: seat checks and the decrement must not interleave.
+            license_obj = SoftwareLicense.objects.select_for_update().get(pk=data['license'].pk)
+            if not license_obj.is_unlimited and license_obj.available_seats <= 0:
+                raise ValidationError('No available seats for this licence.')
+            target = {'employee': data['employee']} if data.get('employee') else {'asset': data.get('asset')}
+            if LicenseAllocation.objects.filter(license=license_obj, status='active', **target).exists():
+                raise ValidationError('This licence is already allocated to that target.')
+            allocation = LicenseAllocation(**{**data, 'license': license_obj})
+            allocation.assigned_by = self.request.user
+            allocation.status = 'active'
+            full_clean_or_400(allocation)
+            allocation.save()
+            if not license_obj.is_unlimited:
+                license_obj.available_seats -= 1
+                license_obj.save(update_fields=['available_seats'])
+        serializer.instance = allocation
 
     def perform_update(self, serializer):
+        new_license = serializer.validated_data.get('license')
+        if new_license is not None and new_license.pk != serializer.instance.license_id:
+            raise ValidationError({
+                'license': 'The licence of an allocation cannot be changed. Revoke it and create a new allocation.',
+            })
         with transaction.atomic():
             allocation = serializer.save()
-            allocation.full_clean()
-            allocation.save()
+            full_clean_or_400(allocation)
+
+    def perform_destroy(self, instance):
+        with transaction.atomic():
+            license_obj = SoftwareLicense.objects.select_for_update().get(pk=instance.license_id)
+            was_active = instance.status == 'active'
+            instance.delete()
+            if was_active and not license_obj.is_unlimited:
+                # Deleting a live allocation frees its seat.
+                license_obj.available_seats = min(license_obj.available_seats + 1, license_obj.total_seats)
+                license_obj.save(update_fields=['available_seats'])
 
     @action(detail=False, methods=['post'], url_path='assign-devices')
     def assign_devices(self, request):
@@ -216,8 +255,6 @@ class LicenseAllocationViewSet(viewsets.ModelViewSet):
         in one call, without linking to any employee.
         Body: { license, asset_ids: [...], assigned_date, notes? }
         """
-        from rest_framework.exceptions import ValidationError
-
         license_id = request.data.get('license')
         asset_ids = request.data.get('asset_ids') or []
         assigned_date = request.data.get('assigned_date')
@@ -242,6 +279,28 @@ class LicenseAllocationViewSet(viewsets.ModelViewSet):
         if missing:
             raise ValidationError({'asset_ids': f'Unknown asset(s): {", ".join(missing)}.'})
 
+        with transaction.atomic():
+            # Lock the licence row for the whole check-then-assign sequence.
+            license_obj = SoftwareLicense.objects.select_for_update().get(pk=license_obj.pk)
+            created, skipped = self._assign_to_assets(request, license_obj, assets, assigned_date, notes)
+
+        detail = f'Licence assigned to {len(created)} asset(s).'
+        if skipped:
+            detail += f' Skipped {len(skipped)} already assigned: {", ".join(skipped)}.'
+
+        return Response(
+            {
+                'detail': detail,
+                'created': LicenseAllocationSerializer(
+                    created, many=True, context={'request': request}
+                ).data,
+                'skipped': skipped,
+            },
+            status=status.HTTP_201_CREATED,
+        )
+
+    def _assign_to_assets(self, request, license_obj, assets, assigned_date, notes):
+        """Seat check and creation for assign_devices; caller holds the licence lock."""
         already_ids = set(
             LicenseAllocation.objects.filter(
                 license=license_obj, asset__in=assets, status='active'
@@ -267,37 +326,22 @@ class LicenseAllocationViewSet(viewsets.ModelViewSet):
             )
 
         created = []
-        with transaction.atomic():
-            for asset in to_assign:
-                allocation = LicenseAllocation(
-                    license=license_obj,
-                    asset=asset,
-                    assigned_by=request.user,
-                    assigned_date=assigned_date,
-                    notes=notes,
-                    status='active',
-                )
-                allocation.full_clean()
-                allocation.save()
-                created.append(allocation)
-            if not license_obj.is_unlimited:
-                license_obj.available_seats -= required
-                license_obj.save(update_fields=['available_seats'])
-
-        detail = f'Licence assigned to {len(created)} asset(s).'
-        if skipped:
-            detail += f' Skipped {len(skipped)} already assigned: {", ".join(skipped)}.'
-
-        return Response(
-            {
-                'detail': detail,
-                'created': LicenseAllocationSerializer(
-                    created, many=True, context={'request': request}
-                ).data,
-                'skipped': skipped,
-            },
-            status=status.HTTP_201_CREATED,
-        )
+        for asset in to_assign:
+            allocation = LicenseAllocation(
+                license=license_obj,
+                asset=asset,
+                assigned_by=request.user,
+                assigned_date=assigned_date,
+                notes=notes,
+                status='active',
+            )
+            full_clean_or_400(allocation)
+            allocation.save()
+            created.append(allocation)
+        if not license_obj.is_unlimited:
+            license_obj.available_seats -= required
+            license_obj.save(update_fields=['available_seats'])
+        return created, skipped
 
     @action(detail=True, methods=['post'], url_path='revoke')
     def revoke(self, request, pk=None):
@@ -306,22 +350,24 @@ class LicenseAllocationViewSet(viewsets.ModelViewSet):
         """
         allocation = self.get_object()
 
-        if allocation.status == 'revoked':
-            return Response(
-                {'detail': 'Allocation is already revoked.'},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
+        with transaction.atomic():
+            allocation = LicenseAllocation.objects.select_for_update().get(pk=allocation.pk)
+            if allocation.status == 'revoked':
+                return Response(
+                    {'detail': 'Allocation is already revoked.'},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
 
-        allocation.status = 'revoked'
-        allocation.revoked_by = request.user
-        allocation.revoked_date = timezone.now().date()
-        allocation.save()
+            allocation.status = 'revoked'
+            allocation.revoked_by = request.user
+            allocation.revoked_date = timezone.now().date()
+            allocation.save()
 
-        # Return seat to licence pool
-        license_obj = allocation.license
-        if not license_obj.is_unlimited:
-            license_obj.available_seats += 1
-            license_obj.save(update_fields=['available_seats'])
+            # Return seat to licence pool (never beyond the licence total)
+            license_obj = SoftwareLicense.objects.select_for_update().get(pk=allocation.license_id)
+            if not license_obj.is_unlimited:
+                license_obj.available_seats = min(license_obj.available_seats + 1, license_obj.total_seats)
+                license_obj.save(update_fields=['available_seats'])
 
         return Response(
             {
@@ -335,11 +381,12 @@ class LicenseAllocationViewSet(viewsets.ModelViewSet):
 
 
 @api_view(['GET'])
-@permission_classes([AllowAny])
+@permission_classes([IsITOrHROrSuperAdmin])
 def scan_qr(request, qr_uuid):
     """
     GET /allocation/scan/<uuid>/
-    Public endpoint for QR code scanning — returns allocation info.
+    QR code lookup for staff — returns allocation info. Requires an IT, HR or
+    super admin login: the payload includes the employee's contact details.
     """
     try:
         allocation = AssetAllocation.objects.select_related(

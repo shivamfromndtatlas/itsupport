@@ -4,7 +4,7 @@ from rest_framework.decorators import action
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 
-from apps.users.permissions import IsITOrHROrSuperAdmin
+from apps.users.permissions import IsITOrHROrSuperAdmin, IsITSpecialistOrSuperAdmin
 
 from .models import Ticket, TicketComment
 from .serializers import TicketCommentSerializer, TicketSerializer
@@ -15,13 +15,18 @@ class TicketViewSet(viewsets.ModelViewSet):
     Ticket management.
     - Employees see only tickets they raised.
     - IT specialists, HR, and super_admin see all tickets.
-    - Any authenticated user can create a ticket.
-    - Status transitions and assignment are available to IT/HR/super_admin.
+    - Any authenticated user can create a ticket and comment on tickets they see.
+    - Editing (status, assignment, details) is IT/HR/super_admin only.
+    - Deleting is IT specialist/super_admin only.
     """
 
     serializer_class = TicketSerializer
 
     def get_permissions(self):
+        if self.action == 'destroy':
+            return [IsITSpecialistOrSuperAdmin()]
+        if self.action in ('update', 'partial_update'):
+            return [IsITOrHROrSuperAdmin()]
         return [IsAuthenticated()]
 
     def get_queryset(self):
@@ -48,7 +53,20 @@ class TicketViewSet(viewsets.ModelViewSet):
         return qs
 
     def perform_create(self, serializer):
-        serializer.save(raised_by=self.request.user)
+        extra = {}
+        if self.request.user.role == 'employee':
+            # Employees raise tickets; they don't triage them.
+            extra = {'status': 'open', 'assigned_to': None}
+        serializer.save(raised_by=self.request.user, **extra)
+
+    def perform_update(self, serializer):
+        new_status = serializer.validated_data.get('status')
+        extra = {}
+        if new_status == 'resolved' and serializer.instance.status != 'resolved':
+            extra['resolved_at'] = timezone.now()
+        elif new_status in ('open', 'in_progress'):
+            extra['resolved_at'] = None
+        serializer.save(**extra)
 
     @action(detail=True, methods=['get', 'post'], url_path='comments')
     def comments(self, request, pk=None):
@@ -129,11 +147,13 @@ class TicketViewSet(viewsets.ModelViewSet):
 class TicketCommentViewSet(viewsets.ModelViewSet):
     """
     Comments on tickets.
-    - Any authenticated user can add/view comments on tickets they can see.
+    - View comments on tickets you can see. New comments are added through
+      POST /tickets/<id>/comments/, which ties them to that ticket.
     - Edit/delete: only the comment author or IT/HR/super_admin.
     """
 
     serializer_class = TicketCommentSerializer
+    http_method_names = ['get', 'put', 'patch', 'delete', 'head', 'options']
 
     def get_permissions(self):
         return [IsAuthenticated()]
@@ -151,9 +171,6 @@ class TicketCommentViewSet(viewsets.ModelViewSet):
             qs = qs.filter(ticket_id=ticket_id)
 
         return qs
-
-    def perform_create(self, serializer):
-        serializer.save(commented_by=self.request.user)
 
     def update(self, request, *args, **kwargs):
         comment = self.get_object()

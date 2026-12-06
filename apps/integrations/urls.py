@@ -14,6 +14,7 @@ from .views import (
     TrellixConnectionView,
     TrellixViewSet,
 )
+from .views_google_drive_sharing import GoogleDriveSharingViewSet
 from .views_google_workspace import GoogleWorkspaceConnectionViewSet, GoogleWorkspaceViewSet
 
 router = DefaultRouter()
@@ -25,6 +26,7 @@ router.register(r'teamviewer', TeamViewerViewSet, basename='teamviewer')
 router.register(r'dell-support', DellSupportViewSet, basename='dell-support')
 router.register(r'google-workspace-connections', GoogleWorkspaceConnectionViewSet, basename='google-workspace-connection')
 router.register(r'google-workspace', GoogleWorkspaceViewSet, basename='google-workspace')
+router.register(r'google-drive-sharing', GoogleDriveSharingViewSet, basename='google-drive-sharing')
 
 urlpatterns = [
     path('suremdm/connection/', SureMDMConnectionView.as_view(), name='suremdm-connection'),

@@ -5,6 +5,8 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode, urljoin
 from urllib.request import ProxyHandler, Request, build_opener
 
+from .http_utils import same_origin_url, upstream_error_detail
+
 
 class TrellixError(RuntimeError):
     def __init__(self, message, status_code=None, stage='request'):
@@ -77,18 +79,20 @@ class TrellixClient:
                 raw = response.read().decode('utf-8')
                 payload = json.loads(raw) if raw else {}
         except HTTPError as exc:
-            raw = exc.read().decode('utf-8')
+            raw = exc.read().decode('utf-8', 'replace')
             if exc.code == 401:
                 message = (
                     'Trellix rejected the connection. Re-enter and save the Trellix '
                     'Client ID and Client Secret, then test again.'
                 )
             else:
-                message = raw or exc.reason or 'Trellix token request failed.'
+                message = upstream_error_detail(raw, exc.reason) or 'Trellix token request failed.'
                 message = f'Trellix token endpoint returned HTTP {exc.code}: {message}'
             raise TrellixError(message, status_code=exc.code, stage='auth') from exc
-        except URLError as exc:
-            raise TrellixError(f'Could not reach Trellix: {exc.reason}', stage='auth') from exc
+        except (URLError, TimeoutError) as exc:
+            raise TrellixError(f'Could not reach Trellix: {getattr(exc, "reason", exc)}', stage='auth') from exc
+        except ValueError as exc:
+            raise TrellixError('Trellix returned a response that was not valid JSON.', stage='auth') from exc
 
         token = payload.get('access_token')
         if not token:
@@ -127,18 +131,20 @@ class TrellixClient:
                 raw = response.read().decode('utf-8')
                 return response.status, json.loads(raw) if raw else {}
         except HTTPError as exc:
-            raw = exc.read().decode('utf-8')
+            raw = exc.read().decode('utf-8', 'replace')
             if exc.code == 401:
                 message = (
                     'Trellix rejected the request. Re-enter and save the Client ID, '
                     'Client Secret, and API key, then test again.'
                 )
             else:
-                message = raw or exc.reason or 'Trellix request failed.'
+                message = upstream_error_detail(raw, exc.reason) or 'Trellix request failed.'
                 message = f'Trellix returned HTTP {exc.code}: {message}'
             raise TrellixError(message, status_code=exc.code) from exc
-        except URLError as exc:
-            raise TrellixError(f'Could not reach Trellix: {exc.reason}') from exc
+        except (URLError, TimeoutError) as exc:
+            raise TrellixError(f'Could not reach Trellix: {getattr(exc, "reason", exc)}') from exc
+        except ValueError as exc:
+            raise TrellixError('Trellix returned a response that was not valid JSON.') from exc
 
     def get(self, path, params=None):
         return self._request('GET', path, params=params)
@@ -246,7 +252,10 @@ class TrellixClient:
             if page_items is None:
                 return self._first_list(data, *self.LIST_KEYS)
             results.extend(page_items)
-            next_path = data.get('links', {}).get('next') if isinstance(data, dict) else None
+            next_link = data.get('links', {}).get('next') if isinstance(data, dict) else None
+            # Only follow links on the configured Trellix host: every request
+            # carries the bearer token and API key.
+            next_path = same_origin_url(self.base_url, next_link) if next_link else None
             next_params = None
         return results[:limit] if limit is not None else results
 

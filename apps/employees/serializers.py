@@ -4,13 +4,39 @@ from apps.organisations.models import Organisation
 from apps.inventory.serializers import AssetSerializer, SoftwareLicenseSerializer
 from apps.allocation.models import AssetAllocation, LicenseAllocation
 from . import alias_rules
-from .models import Employee
+from .models import EMPLOYEE_ID_NOT_APPLICABLE, Employee, normalize_employee_id
 
 CORE_PROCESS_MAP = dict(Employee.CORE_PROCESS_CHOICES)
 
 
-class LineManagerSerializer(serializers.ModelSerializer):
+class EmployeeIdField(serializers.CharField):
+    """Employee ID that accepts "NA" (not applicable yet), stored as NULL, shown as "NA"."""
+
+    def __init__(self, **kwargs):
+        kwargs.setdefault('max_length', 50)
+        super().__init__(**kwargs)
+
+    def run_validation(self, data=serializers.empty):
+        # Normalise after the length/blank checks, which can't handle None.
+        return normalize_employee_id(super().run_validation(data))
+
+    def to_representation(self, value):
+        return value or EMPLOYEE_ID_NOT_APPLICABLE
+
+
+class EmployeeIdDisplayMixin:
+    """DRF skips a field's to_representation for None, so fill in "NA" here."""
+
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        if 'employee_id' in data and not data['employee_id']:
+            data['employee_id'] = EMPLOYEE_ID_NOT_APPLICABLE
+        return data
+
+
+class LineManagerSerializer(EmployeeIdDisplayMixin, serializers.ModelSerializer):
     """Minimal representation of a line manager (name + id)."""
+    employee_id = EmployeeIdField(read_only=True)
 
     class Meta:
         model = Employee
@@ -86,13 +112,16 @@ class EmployeeLicenseAllocationSerializer(serializers.ModelSerializer):
         read_only_fields = fields
 
 
-class EmployeeSerializer(serializers.ModelSerializer):
+class EmployeeSerializer(EmployeeIdDisplayMixin, serializers.ModelSerializer):
     line_manager_detail = LineManagerSerializer(source='line_manager', read_only=True)
     core_process_name = serializers.CharField(read_only=True)
     organisations = serializers.PrimaryKeyRelatedField(
         many=True, queryset=Organisation.objects.all(), required=False
     )
     organisation_details = OrganisationReferenceSerializer(source='organisations', many=True, read_only=True)
+    # Declared explicitly so "NA" is accepted for any number of employees; real
+    # IDs are still checked for uniqueness in validate_employee_id().
+    employee_id = EmployeeIdField()
 
     class Meta:
         model = Employee
@@ -128,6 +157,16 @@ class EmployeeSerializer(serializers.ModelSerializer):
         code = validated_data.get('core_process_code', '')
         validated_data['core_process_name'] = CORE_PROCESS_MAP.get(code, '')
         return validated_data
+
+    def validate_employee_id(self, value):
+        if value is None:  # NA: no ID yet
+            return None
+        queryset = Employee.objects.filter(employee_id__iexact=value)
+        if self.instance:
+            queryset = queryset.exclude(pk=self.instance.pk)
+        if queryset.exists():
+            raise serializers.ValidationError('An employee with this employee ID already exists.')
+        return value
 
     def validate_official_email(self, value):
         queryset = Employee.objects.filter(official_email__iexact=value)

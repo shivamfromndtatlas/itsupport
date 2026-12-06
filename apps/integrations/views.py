@@ -10,6 +10,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 from rest_framework.viewsets import ModelViewSet, ViewSet
 
+from apps.activity_log.models import ActivityLog
 from apps.inventory.models import Asset, AssetType
 from apps.users.permissions import IsITSpecialistOrSuperAdmin
 
@@ -452,7 +453,7 @@ def select_devices_for_scope(devices, employee_id=None, asset_id=None):
         if employee:
             selected_employee = {
                 'id': employee.id,
-                'employee_id': employee.employee_id,
+                'employee_id': employee.display_employee_id,
                 'full_name': employee.full_name,
             }
             active_allocations = [a for a in employee.asset_allocations.all() if a.status == 'active']
@@ -923,7 +924,7 @@ class SureMDMViewSet(ViewSet):
             if employee:
                 selected_employee = {
                     'id': employee.id,
-                    'employee_id': employee.employee_id,
+                    'employee_id': employee.display_employee_id,
                     'full_name': employee.full_name,
                 }
                 active_allocations = [allocation for allocation in employee.asset_allocations.all() if allocation.status == 'active']
@@ -1246,6 +1247,26 @@ class SureMDMViewSet(ViewSet):
         results = [job for job in results if job['job_id']]
         return Response({'count': len(results), 'results': results})
 
+    def _audit_deploy(self, request, job_id, device_ids, outcome, error=''):
+        """Record who pushed which job to which devices (the generic request
+        log only keeps the URL, not the job or the device list)."""
+        ActivityLog.objects.create(
+            user=request.user,
+            action=f'SureMDM job {job_id} deploy {outcome} on {len(device_ids)} device(s)',
+            method=request.method,
+            path=request.path,
+            status_code=200 if outcome == 'queued' else 400,
+            ip_address=request.META.get('REMOTE_ADDR'),
+            user_agent=request.META.get('HTTP_USER_AGENT', '')[:1000],
+            metadata={
+                'integration': 'suremdm',
+                'job_id': job_id,
+                'device_ids': device_ids,
+                'outcome': outcome,
+                'error': error[:500],
+            },
+        )
+
     @action(detail=False, methods=['post'], url_path='deploy')
     def deploy(self, request):
         """Queue a SureMDM job (e.g. an agent install) on the selected devices."""
@@ -1271,9 +1292,11 @@ class SureMDMViewSet(ViewSet):
         try:
             get_client(connection).apply_job(job_id, device_ids)
         except SureMDMError as exc:
+            self._audit_deploy(request, job_id, device_ids, outcome='failed', error=str(exc))
             response_status = status.HTTP_401_UNAUTHORIZED if exc.status_code == 401 else status.HTTP_400_BAD_REQUEST
             return Response({'detail': str(exc)}, status=response_status)
 
+        self._audit_deploy(request, job_id, device_ids, outcome='queued')
         return Response({
             'status': 'queued',
             'job_id': job_id,

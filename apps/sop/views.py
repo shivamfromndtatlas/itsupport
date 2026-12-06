@@ -119,9 +119,9 @@ class SOPChecklistItemViewSet(viewsets.ModelViewSet):
 
 class SOPExecutionViewSet(viewsets.ModelViewSet):
     """
-    Manage SOP executions.
-    Any authenticated user can start an execution.
+    Manage SOP executions (IT specialists and super admins only).
     complete_step action marks a specific step done and advances current_step.
+    Status only changes through complete_step, never through a plain update.
     """
 
     queryset = SOPExecution.objects.select_related('sop', 'started_by').prefetch_related(
@@ -131,7 +131,7 @@ class SOPExecutionViewSet(viewsets.ModelViewSet):
     serializer_class = SOPExecutionSerializer
 
     def get_permissions(self):
-        return [IsAuthenticated()]
+        return [IsITSpecialistOrSuperAdmin()]
 
     def perform_create(self, serializer):
         serializer.save(started_by=self.request.user)

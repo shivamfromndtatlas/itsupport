@@ -130,6 +130,6 @@ class SOPExecutionSerializer(serializers.ModelSerializer):
             'started_at', 'completed_at', 'step_completions',
         ]
         read_only_fields = [
-            'id', 'current_step', 'started_by', 'started_by_name',
+            'id', 'current_step', 'status', 'started_by', 'started_by_name',
             'started_at', 'completed_at',
         ]

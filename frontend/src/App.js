@@ -25,6 +25,7 @@ import Integrations from './pages/integrations/Integrations';
 import GoogleWorkspace from './pages/googleworkspace/GoogleWorkspace';
 import GoogleWorkspaceUser from './pages/googleworkspace/GoogleWorkspaceUser';
 import GoogleWorkspaceDevices from './pages/googleworkspace/GoogleWorkspaceDevices';
+import GoogleWorkspaceDriveSharing from './pages/googleworkspace/GoogleWorkspaceDriveSharing';
 import Organisations from './pages/organisations/Organisations';
 import ActivityLogs from './pages/activity/ActivityLogs';
 
@@ -204,6 +205,14 @@ function App() {
             element={
               <RoleRoute roles={['super_admin', 'it_specialist']}>
                 <GoogleWorkspaceDevices />
+              </RoleRoute>
+            }
+          />
+          <Route
+            path="/google-workspace/drive-sharing"
+            element={
+              <RoleRoute roles={['super_admin', 'it_specialist']}>
+                <GoogleWorkspaceDriveSharing />
               </RoleRoute>
             }
           />

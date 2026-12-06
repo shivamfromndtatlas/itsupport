@@ -49,6 +49,15 @@ MOBILE_SCOPES = ('https://www.googleapis.com/auth/admin.directory.device.mobile.
 CLOUD_IDENTITY_SCOPES = ('https://www.googleapis.com/auth/cloud-identity.devices.readonly',)
 AUDIT_SCOPES = ('https://www.googleapis.com/auth/admin.reports.audit.readonly',)
 USAGE_SCOPES = ('https://www.googleapis.com/auth/admin.reports.usage.readonly',)
+# Drive sharing audit and revoke. There is no narrower scope that can delete a permission,
+# so this is full Drive access; it gets its own token like the others.
+DRIVE_BASE = 'https://www.googleapis.com/drive/v3'
+DRIVE_SCOPES = ('https://www.googleapis.com/auth/drive',)
+DRIVE_PERMISSION_FIELDS = (
+    'id,type,role,emailAddress,domain,displayName,allowFileDiscovery,deleted,'
+    'permissionDetails(inherited,inheritedFrom)'
+)
+DRIVE_FILE_FIELDS = f'id,name,mimeType,webViewLink,modifiedTime,permissions({DRIVE_PERMISSION_FIELDS})'
 
 # Google reports quota problems as 403 + one of these reasons, not only 429.
 RETRYABLE_REASONS = {'rateLimitExceeded', 'userRateLimitExceeded', 'quotaExceeded', 'backendError'}
@@ -70,9 +79,11 @@ NEVER_LOGGED_IN = '1970-01-01T00:00:00.000Z'
 
 
 class GoogleWorkspaceError(RuntimeError):
-    def __init__(self, message, status_code=None):
+    def __init__(self, message, status_code=None, reason=''):
         super().__init__(message)
         self.status_code = status_code
+        # Google's machine-readable reason (e.g. "cannotDeletePermission"), when it sent one.
+        self.reason = reason
 
 
 def _error_detail(exc):
@@ -90,13 +101,20 @@ def _error_detail(exc):
 
 
 class GoogleWorkspaceClient:
-    def __init__(self, service_account_info, admin_email, timeout=30):
+    def __init__(self, service_account_info, admin_email, timeout=30, acting_as_user=False):
         self.service_account_info = service_account_info
         self.admin_email = admin_email
         self.timeout = timeout
+        # True when ``admin_email`` is an ordinary user being impersonated (Drive calls made
+        # as a file's owner), which changes what a rejected sign-in most likely means.
+        self.acting_as_user = acting_as_user
         # scope tuple -> (access token, expiry epoch)
         self._tokens = {}
         self._token_lock = threading.Lock()
+
+    def for_user(self, email):
+        """A client that signs in as ``email`` instead of the admin, with the same key."""
+        return GoogleWorkspaceClient(self.service_account_info, email, timeout=self.timeout, acting_as_user=True)
 
     @staticmethod
     def _opener():
@@ -143,6 +161,11 @@ class GoogleWorkspaceClient:
                     f'it lists {"this scope" if len(scopes) == 1 else "these scopes"}: ' + ', '.join(scopes)
                     + '. It must match exactly, and Google can take a few minutes to apply a change.'
                 )
+            elif reason == 'invalid_grant' and self.acting_as_user:
+                message = (
+                    f'Google would not sign in as {self.admin_email}. The account may be suspended, '
+                    f'deleted or renamed. ({description or "invalid_grant"})'
+                )
             elif reason == 'invalid_grant':
                 message = (
                     f'Google rejected the sign-in as {self.admin_email}. It must be an active super '
@@ -170,16 +193,19 @@ class GoogleWorkspaceClient:
             return self._fetch_token(scopes)
 
     def _get(self, path, params=None, *, base=DIRECTORY_BASE, scopes=SCOPES):
+        return self._request('GET', path, params, base=base, scopes=scopes)
+
+    def _request(self, method, path, params=None, *, base=DIRECTORY_BASE, scopes=SCOPES):
         url = f'{base}{path}'
         if params:
             url = f'{url}?{urlencode(params)}'
-        api = 'reports' if base == REPORTS_BASE else 'cloudidentity' if base == CLOUD_IDENTITY_BASE else 'directory'
+        api = {REPORTS_BASE: 'reports', CLOUD_IDENTITY_BASE: 'cloudidentity', DRIVE_BASE: 'drive'}.get(base, 'directory')
 
         for attempt in range(1, MAX_ATTEMPTS + 1):
             request = Request(
                 url,
                 headers={'Authorization': f'Bearer {self._token(scopes)}', 'Accept': 'application/json'},
-                method='GET',
+                method=method,
             )
             try:
                 with self._opener().open(request, timeout=self.timeout) as response:
@@ -192,25 +218,30 @@ class GoogleWorkspaceClient:
                     time.sleep(2 ** (attempt - 1))
                     continue
                 raise GoogleWorkspaceError(
-                    self._describe_http_error(exc.code, message, reason, api=api), status_code=exc.code
+                    self._describe_http_error(exc.code, message, reason, api=api), status_code=exc.code, reason=reason
                 ) from exc
             except (URLError, TimeoutError) as exc:
                 if attempt < MAX_ATTEMPTS:
                     time.sleep(2 ** (attempt - 1))
                     continue
-                raise GoogleWorkspaceError(f'Could not reach the Google Admin SDK: {getattr(exc, "reason", exc)}') from exc
+                product = 'Google Drive API' if api == 'drive' else 'Google Admin SDK'
+                raise GoogleWorkspaceError(f'Could not reach the {product}: {getattr(exc, "reason", exc)}') from exc
 
     @staticmethod
     def _describe_http_error(code, message, reason, api='directory'):
         lowered = (message or '').lower()
         reports = api == 'reports'
         if code == 403 and ('has not been used' in lowered or 'is disabled' in lowered or reason == 'accessNotConfigured'):
-            product = 'Cloud Identity API' if api == 'cloudidentity' else 'Admin SDK API'
+            product = {'cloudidentity': 'Cloud Identity API', 'drive': 'Google Drive API'}.get(api, 'Admin SDK API')
             return (
                 f'The {product} is not enabled for the Google Cloud project that owns this service '
                 f'account. Enable "{product}" in that project and try again.'
                 + (f' Google said: {message}' if message else '')
             )
+        if api == 'drive':
+            if code == 404:
+                return f'Google Drive could not find that item or sharing entry. ({message or reason or "not found"})'
+            return f'Google Drive refused the request (HTTP {code}): {message or reason or "no detail"}'
         if code == 403 and api == 'cloudidentity':
             return (
                 'Google denied access to the device list. The impersonated admin must be a super admin, '
@@ -309,6 +340,83 @@ class GoogleWorkspaceClient:
         )
         device_users = self._paginate('/devices/-/deviceUsers', {**customer, 'pageSize': 20}, 'deviceUsers', **scope)
         return {'devices': {d['name']: d for d in devices if d.get('name')}, 'device_users': device_users}
+
+    # -- Drive sharing ------------------------------------------------------
+    # My Drive files can only be changed by someone with access to them, and an admin has
+    # none, so those calls are made as the file's owner (``for_user``). Shared drives accept
+    # ``useDomainAdminAccess``, so those calls are made as the admin.
+
+    def drive_owned_files(self):
+        """
+        Every file and folder this user owns (not in the bin), with its sharing entries.
+        Drive has no "is shared" search term, so the filtering happens in the caller.
+        """
+        return self._paginate(
+            '/files',
+            {
+                'q': "'me' in owners and trashed = false",
+                'fields': f'nextPageToken,files({DRIVE_FILE_FIELDS})',
+                'pageSize': 200,
+                'spaces': 'drive',
+            },
+            'files',
+            base=DRIVE_BASE,
+            scopes=DRIVE_SCOPES,
+        )
+
+    def drive_shared_drives(self):
+        """Every shared drive in the account (admin view, so membership isn't needed)."""
+        return self._paginate(
+            '/drives',
+            {'useDomainAdminAccess': 'true', 'pageSize': 100, 'fields': 'nextPageToken,drives(id,name)'},
+            'drives',
+            base=DRIVE_BASE,
+            scopes=DRIVE_SCOPES,
+        )
+
+    def drive_shared_drive_files(self, drive_id):
+        """
+        Items in a shared drive that carry sharing beyond the drive's members. Must be called as a
+        member: listing a shared drive's contents has no admin override.
+        """
+        files = self._paginate(
+            '/files',
+            {
+                'corpora': 'drive',
+                'driveId': drive_id,
+                'includeItemsFromAllDrives': 'true',
+                'supportsAllDrives': 'true',
+                'q': 'trashed = false',
+                'fields': 'nextPageToken,files(id,name,mimeType,webViewLink,modifiedTime,hasAugmentedPermissions)',
+                'pageSize': 1000,
+            },
+            'files',
+            base=DRIVE_BASE,
+            scopes=DRIVE_SCOPES,
+        )
+        return [f for f in files if f.get('hasAugmentedPermissions')]
+
+    def drive_permissions(self, file_id, domain_admin=True):
+        """Sharing entries of a file, folder or shared drive (its members)."""
+        params = {'supportsAllDrives': 'true', 'pageSize': 100, 'fields': f'nextPageToken,permissions({DRIVE_PERMISSION_FIELDS})'}
+        if domain_admin:
+            params['useDomainAdminAccess'] = 'true'
+        return self._paginate(
+            f'/files/{quote(file_id, safe="")}/permissions', params, 'permissions', base=DRIVE_BASE, scopes=DRIVE_SCOPES
+        )
+
+    def drive_delete_permission(self, file_id, permission_id, domain_admin=False):
+        """Remove one sharing entry. ``domain_admin`` for shared drive items (called as the admin)."""
+        params = {'supportsAllDrives': 'true'}
+        if domain_admin:
+            params['useDomainAdminAccess'] = 'true'
+        self._request(
+            'DELETE',
+            f'/files/{quote(file_id, safe="")}/permissions/{quote(permission_id, safe="")}',
+            params,
+            base=DRIVE_BASE,
+            scopes=DRIVE_SCOPES,
+        )
 
     def ping(self, domain):
         """Cheapest calls that prove both scopes work; raises GoogleWorkspaceError otherwise."""

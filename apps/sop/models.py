@@ -18,7 +18,7 @@ class SOPCategory(models.Model):
 class SOP(models.Model):
     name = models.CharField(max_length=200)
     description = models.TextField(blank=True)
-    category = models.ForeignKey(SOPCategory, on_delete=models.CASCADE, related_name='sops')
+    category = models.ForeignKey(SOPCategory, on_delete=models.PROTECT, related_name='sops')
     is_active = models.BooleanField(default=True)
     created_by = models.ForeignKey('users.User', on_delete=models.SET_NULL, null=True, related_name='created_sops')
     created_at = models.DateTimeField(auto_now_add=True)
@@ -76,7 +76,7 @@ class SOPExecution(models.Model):
         ('cancelled', 'Cancelled'),
     ]
 
-    sop = models.ForeignKey(SOP, on_delete=models.CASCADE, related_name='executions')
+    sop = models.ForeignKey(SOP, on_delete=models.PROTECT, related_name='executions')
     reference_type = models.CharField(max_length=100, blank=True)
     reference_id = models.PositiveIntegerField(null=True, blank=True)
     current_step = models.PositiveIntegerField(default=1)
@@ -94,7 +94,7 @@ class SOPExecution(models.Model):
 
 class SOPStepCompletion(models.Model):
     execution = models.ForeignKey(SOPExecution, on_delete=models.CASCADE, related_name='step_completions')
-    step = models.ForeignKey(SOPStep, on_delete=models.CASCADE)
+    step = models.ForeignKey(SOPStep, on_delete=models.PROTECT)
     completed_by = models.ForeignKey('users.User', on_delete=models.SET_NULL, null=True)
     completed_at = models.DateTimeField(auto_now_add=True)
     notes = models.TextField(blank=True)

@@ -30,6 +30,7 @@ import WifiTetheringIcon from '@mui/icons-material/WifiTethering';
 import SecurityIcon from '@mui/icons-material/Security';
 import { DataGrid } from '@mui/x-data-grid';
 import api from '../../api/axios';
+import ThreatExplainerDrawer, { ExplainThreatButton } from './ThreatExplainerDrawer';
 
 const EMPTY_FORM = {
   base_url: 'https://api.manage.trellix.com',
@@ -131,6 +132,7 @@ function TrellixPanel() {
   const [selectedPlatform, setSelectedPlatform] = useState('all');
   const [deviceSearch, setDeviceSearch] = useState('');
   const [selectedDevice, setSelectedDevice] = useState(null);
+  const [explainEvent, setExplainEvent] = useState(null);
 
   const showMessage = (severity, text) => setMessage({ severity, text });
 
@@ -339,6 +341,20 @@ function TrellixPanel() {
     },
     { field: 'action_taken', headerName: 'Action Taken', flex: 1, minWidth: 140 },
     { field: 'detected_at', headerName: 'Detected At', flex: 1, minWidth: 180 },
+    {
+      field: 'explain',
+      headerName: 'Explain',
+      width: 80,
+      sortable: false,
+      filterable: false,
+      disableColumnMenu: true,
+      align: 'center',
+      headerAlign: 'center',
+      renderCell: ({ row }) =>
+        row.threat_name || row.threat_type ? (
+          <ExplainThreatButton onClick={() => setExplainEvent(row)} />
+        ) : null,
+    },
   ];
 
   const platformOptions = useMemo(
@@ -751,6 +767,12 @@ function TrellixPanel() {
           </Grid>
         </DialogContent>
       </Dialog>
+
+      <ThreatExplainerDrawer
+        event={explainEvent}
+        relatedEvents={threats}
+        onClose={() => setExplainEvent(null)}
+      />
     </Box>
   );
 }

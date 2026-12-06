@@ -4,6 +4,8 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import quote, urlencode, urljoin
 from urllib.request import ProxyHandler, Request, build_opener
 
+from .http_utils import upstream_error_detail
+
 
 class SureMDMError(RuntimeError):
     def __init__(self, message, status_code=None):
@@ -39,18 +41,20 @@ class SureMDMClient:
                 raw = response.read().decode('utf-8')
                 return response.status, json.loads(raw) if raw else {}
         except HTTPError as exc:
-            raw = exc.read().decode('utf-8')
+            raw = exc.read().decode('utf-8', 'replace')
             if exc.code == 401:
                 message = (
                     'SureMDM rejected the connection. Re-enter and save the SureMDM '
                     'username, account password, and API key, then test again.'
                 )
             else:
-                message = raw or exc.reason or 'SureMDM request failed.'
+                message = upstream_error_detail(raw, exc.reason) or 'SureMDM request failed.'
                 message = f'SureMDM returned HTTP {exc.code}: {message}'
             raise SureMDMError(message, status_code=exc.code) from exc
-        except URLError as exc:
-            raise SureMDMError(f'Could not reach SureMDM: {exc.reason}') from exc
+        except (URLError, TimeoutError) as exc:
+            raise SureMDMError(f'Could not reach SureMDM: {getattr(exc, "reason", exc)}') from exc
+        except ValueError as exc:
+            raise SureMDMError('SureMDM returned a response that was not valid JSON.') from exc
 
     def get(self, path, params=None):
         url = urljoin(self.base_url, path.lstrip('/'))
@@ -64,18 +68,20 @@ class SureMDMClient:
                 raw = response.read().decode('utf-8')
                 return response.status, json.loads(raw) if raw else {}
         except HTTPError as exc:
-            raw = exc.read().decode('utf-8')
+            raw = exc.read().decode('utf-8', 'replace')
             if exc.code == 401:
                 message = (
                     'SureMDM rejected the connection. Re-enter and save the SureMDM '
                     'username, account password, and API key, then test again.'
                 )
             else:
-                message = raw or exc.reason or 'SureMDM request failed.'
+                message = upstream_error_detail(raw, exc.reason) or 'SureMDM request failed.'
                 message = f'SureMDM returned HTTP {exc.code}: {message}'
             raise SureMDMError(message, status_code=exc.code) from exc
-        except URLError as exc:
-            raise SureMDMError(f'Could not reach SureMDM: {exc.reason}') from exc
+        except (URLError, TimeoutError) as exc:
+            raise SureMDMError(f'Could not reach SureMDM: {getattr(exc, "reason", exc)}') from exc
+        except ValueError as exc:
+            raise SureMDMError('SureMDM returned a response that was not valid JSON.') from exc
 
     def _first_list(self, data, *keys):
         if isinstance(data, list):

@@ -431,3 +431,60 @@ class EmployeeSerializerAliasTests(TestCase):
         )
         self.assertFalse(serializer.is_valid())
         self.assertIn('alias_name', serializer.errors)
+
+
+class EmployeeIdNotApplicableTests(APITestCase):
+    """"NA" means the employee has no ID yet: allowed for many employees, shown as "NA"."""
+
+    def setUp(self):
+        self.user = User.objects.create_user(
+            email='admin@example.com',
+            password='password',
+            full_name='Super Admin',
+            role='super_admin',
+        )
+        self.client.force_authenticate(user=self.user)
+
+    def _create(self, employee_id, email):
+        return self.client.post(
+            reverse('employee-list'),
+            {
+                'employee_id': employee_id,
+                'full_name': 'New Joiner',
+                'official_email': email,
+                'status': 'active',
+            },
+            format='json',
+        )
+
+    def test_several_employees_can_be_added_with_na(self):
+        for i, value in enumerate(['NA', 'na', ' N/A ']):
+            response = self._create(value, f'joiner{i}@example.com')
+            self.assertEqual(response.status_code, 201, response.data)
+            self.assertEqual(response.data['employee_id'], 'NA')
+        self.assertEqual(Employee.objects.filter(employee_id__isnull=True).count(), 3)
+
+    def test_na_employee_shows_na_in_list_and_str(self):
+        self._create('NA', 'joiner@example.com')
+        employee = Employee.objects.get(official_email='joiner@example.com')
+        self.assertEqual(str(employee), 'New Joiner (NA)')
+        response = self.client.get(reverse('employee-detail', kwargs={'pk': employee.pk}))
+        self.assertEqual(response.data['employee_id'], 'NA')
+
+    def test_na_can_be_updated_to_a_real_id_later(self):
+        self._create('NA', 'joiner@example.com')
+        employee = Employee.objects.get(official_email='joiner@example.com')
+        response = self.client.patch(
+            reverse('employee-detail', kwargs={'pk': employee.pk}),
+            {'employee_id': 'EMP900'},
+            format='json',
+        )
+        self.assertEqual(response.status_code, 200, response.data)
+        employee.refresh_from_db()
+        self.assertEqual(employee.employee_id, 'EMP900')
+
+    def test_real_ids_are_still_unique(self):
+        self.assertEqual(self._create('EMP500', 'a@example.com').status_code, 201)
+        response = self._create('emp500', 'b@example.com')
+        self.assertEqual(response.status_code, 400)
+        self.assertIn('An employee with this employee ID already exists.', str(response.data))

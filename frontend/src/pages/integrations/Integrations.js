@@ -34,8 +34,11 @@ import AccessTimeIcon from '@mui/icons-material/AccessTime';
 import PersonIcon from '@mui/icons-material/Person';
 import LocationOnIcon from '@mui/icons-material/LocationOn';
 import OpenInNewIcon from '@mui/icons-material/OpenInNew';
+import PictureAsPdfIcon from '@mui/icons-material/PictureAsPdf';
 import { DataGrid } from '@mui/x-data-grid';
 import api from '../../api/axios';
+import { useAuth } from '../../context/AuthContext';
+import { exportActiveTimeReportPdf } from './activeTimeReportPdf';
 import TrellixPanel from './TrellixPanel';
 import SynthesiaPanel from './SynthesiaPanel';
 import SureMDMDeployPanel from './SureMDMDeployPanel';
@@ -156,6 +159,7 @@ const buildRawRows = (device) => {
 function SureMDMPanel() {
   const theme = useTheme();
   const fullScreen = useMediaQuery(theme.breakpoints.down('sm'));
+  const { user } = useAuth();
   const [form, setForm] = useState(EMPTY_FORM);
   const [connection, setConnection] = useState(null);
   const [devices, setDevices] = useState([]);
@@ -786,14 +790,30 @@ function SureMDMPanel() {
                   </Typography>
                 </Stack>
                 {activeTimeSearched && (
-                  <Button
-                    variant="outlined"
-                    size="small"
-                    onClick={handleViewActiveTime}
-                    disabled={activeTimeLoading}
-                  >
-                    Refresh active time
-                  </Button>
+                  <Stack direction="row" spacing={1}>
+                    <Button
+                      variant="outlined"
+                      size="small"
+                      onClick={handleViewActiveTime}
+                      disabled={activeTimeLoading}
+                    >
+                      Refresh active time
+                    </Button>
+                    <Button
+                      variant="contained"
+                      size="small"
+                      startIcon={<PictureAsPdfIcon />}
+                      onClick={() => exportActiveTimeReportPdf({
+                        rows: activeTimeRows,
+                        summary: activeTimeSummary,
+                        employee: selectedEmployee,
+                        generatedBy: user?.full_name || user?.email,
+                      })}
+                      disabled={activeTimeLoading || !activeTimeSummary}
+                    >
+                      Export PDF
+                    </Button>
+                  </Stack>
                 )}
               </Stack>
 
