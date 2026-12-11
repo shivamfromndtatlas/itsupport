@@ -44,6 +44,7 @@ import {
 } from 'recharts';
 import api from '../../api/axios';
 import { useAuth } from '../../context/AuthContext';
+import InactivityAlertsCard from '../shiftactivity/InactivityAlertsCard';
 
 const C = {
   primary: '#4F46E5',
@@ -920,6 +921,8 @@ function Dashboard() {
       </Box>
 
       {error && <Alert severity="warning" sx={{ mb: 2.5 }} action={<Button size="small" onClick={() => setReloadKey((k) => k + 1)}>Retry</Button>}>{error}</Alert>}
+
+      {isPeople && <InactivityAlertsCard />}
 
       {/* KPI row */}
       <Grid container spacing={2} sx={{ mb: 2.5 }}>

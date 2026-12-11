@@ -28,6 +28,7 @@ import GoogleWorkspaceDevices from './pages/googleworkspace/GoogleWorkspaceDevic
 import GoogleWorkspaceDriveSharing from './pages/googleworkspace/GoogleWorkspaceDriveSharing';
 import Organisations from './pages/organisations/Organisations';
 import ActivityLogs from './pages/activity/ActivityLogs';
+import ShiftActivity from './pages/shiftactivity/ShiftActivity';
 
 function App() {
   return (
@@ -177,6 +178,16 @@ function App() {
             element={
               <RoleRoute roles={['super_admin']}>
                 <ActivityLogs />
+              </RoleRoute>
+            }
+          />
+
+          {/* Shift Activity (SureMDM) - super_admin, hr, it_specialist */}
+          <Route
+            path="/shift-activity"
+            element={
+              <RoleRoute roles={['super_admin', 'hr', 'it_specialist']}>
+                <ShiftActivity />
               </RoleRoute>
             }
           />

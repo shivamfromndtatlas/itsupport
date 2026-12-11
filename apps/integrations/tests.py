@@ -372,16 +372,44 @@ class SureMDMIntegrationTests(APITestCase):
 
     @patch.object(SureMDMClient, 'post')
     def test_search_jobs_base64_encodes_the_search_value(self, post):
-        post.return_value = (200, {'message': 'Success', 'data': {'total': 1, 'rows': [{'JobID': 'job-1'}]}})
+        post.return_value = (200, {'message': 'Success', 'data': {'total': 1, 'rows': [{'JobID': 'job-1', 'Platform': 'WINDOWS'}]}})
         client = SureMDMClient(base_url='https://suremdm.42gears.com/api', username='user', password='pass', api_key='key')
 
         jobs = client.search_jobs(platform='windows', search='test')
 
-        self.assertEqual(jobs, [{'JobID': 'job-1'}])
+        self.assertEqual(jobs, [{'JobID': 'job-1', 'Platform': 'WINDOWS'}])
         path, payload = post.call_args.args
         self.assertEqual(path, 'v2/job/Search')
         self.assertEqual(payload['Platform'], 'windows')
         self.assertEqual(payload['SearchValue'], 'dGVzdA==')
+
+    @patch.object(SureMDMClient, 'post')
+    def test_search_jobs_never_sends_an_empty_search_value(self, post):
+        # SureMDM answers an empty SearchValue with HTTP 400 "Something went wrong!".
+        post.return_value = (200, {'data': {'rows': []}})
+        client = SureMDMClient(base_url='https://suremdm.42gears.com/api', username='user', password='pass', api_key='key')
+
+        client.search_jobs(platform='windows', search='')
+
+        sent = [call.args[1]['SearchValue'] for call in post.call_args_list]
+        self.assertTrue(sent)
+        self.assertNotIn('', sent)
+        self.assertIn('d2luZG93cw==', sent)  # base64("windows")
+
+    @patch.object(SureMDMClient, 'post')
+    def test_search_jobs_filters_platform_and_folders(self, post):
+        # Search ignores Platform and returns every OS; the client filters.
+        post.return_value = (200, {'data': {'rows': [
+            {'JobID': 'w1', 'JobName': 'Trellix Installation', 'Platform': 'WINDOWS', 'Type': 'Install'},
+            {'JobID': 'a1', 'JobName': 'Install SureFox', 'Platform': 'ANDROID', 'Type': 'Install'},
+            {'JobID': 'x1', 'JobName': 'Anywhere', 'Platform': 'ANY', 'Type': 'Notification'},
+            {'JobID': 'f1', 'JobName': 'Auto Created Jobs', 'Platform': '', 'Type': 'Folder'},
+        ]}})
+        client = SureMDMClient(base_url='https://suremdm.42gears.com/api', username='user', password='pass', api_key='key')
+
+        jobs = client.search_jobs(platform='windows')
+
+        self.assertEqual([job['JobID'] for job in jobs], ['x1', 'w1'])
 
     @patch.object(SureMDMClient, 'post')
     def test_apply_job_raises_when_suremdm_reports_failure(self, post):

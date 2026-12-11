@@ -34,6 +34,7 @@ import EmployeeLink from '../../components/common/EmployeeLink';
 import AliasNameField from '../../components/common/AliasNameField';
 import api from '../../api/axios';
 import { useAuth } from '../../context/AuthContext';
+import { describeShift } from '../organisations/shiftTime';
 
 const STATUS_OPTIONS = ['active', 'inactive', 'on_leave'];
 const STATUS_COLORS = { active: 'success', inactive: 'default', on_leave: 'warning' };
@@ -61,6 +62,7 @@ const EMPTY_FORM = {
   date_of_joining: '',
   status: 'active',
   organisations: [],
+  shift: '',
 };
 
 const buildEmployeePayload = (form) => ({
@@ -71,6 +73,7 @@ const buildEmployeePayload = (form) => ({
   contact_number: form.contact_number || '',
   designation: form.designation || '',
   organisations: form.organisations || [],
+  shift: form.shift || null,
 });
 
 const extractErrorMessage = (error, fallback) => {
@@ -160,6 +163,7 @@ function Employees() {
 
   const [rows, setRows] = useState([]);
   const [organisations, setOrganisations] = useState([]);
+  const [shifts, setShifts] = useState([]);
   const [loading, setLoading] = useState(false);
   const [dialogOpen, setDialogOpen] = useState(false);
   const [editRow, setEditRow] = useState(null);
@@ -197,6 +201,13 @@ function Employees() {
   useEffect(() => {
     fetchEmployees();
   }, [fetchEmployees]);
+
+  useEffect(() => {
+    // Loaded separately so a failure here never blocks the employee list.
+    api.get('/organisations/shifts/')
+      .then(({ data }) => setShifts(Array.isArray(data) ? data : data.results || []))
+      .catch(() => setShifts([]));
+  }, []);
 
   const selectedOrganisation = useMemo(
     () => organisations.find((org) => String(org.id) === String(selectedOrganisationId)) || null,
@@ -250,6 +261,7 @@ function Employees() {
       date_of_joining: row.date_of_joining || '',
       status: row.status || 'active',
       organisations: row.organisations || [],
+      shift: row.shift || '',
     });
     setDialogOpen(true);
   };
@@ -316,6 +328,22 @@ function Employees() {
         ) : '—',
     },
     { field: 'core_process_name', headerName: 'Core Process', flex: 1, minWidth: 200 },
+    {
+      field: 'shift_detail',
+      headerName: 'Shift',
+      width: 170,
+      valueGetter: (value, row) => row?.shift_detail?.name || '',
+      renderCell: ({ row }) => {
+        const shift = row.shift_detail;
+        if (!shift) return '—';
+        const times = describeShift(shift.start_time_ist, shift.end_time_ist);
+        return (
+          <Tooltip title={times ? `${times.ist} · ${times.eastern}` : ''}>
+            <Chip label={shift.name} size="small" variant="outlined" />
+          </Tooltip>
+        );
+      },
+    },
     {
       field: 'organisation_details',
       headerName: 'Associated Organisation',
@@ -565,6 +593,38 @@ function Employees() {
                   ))}
                 </Select>
               </FormControl>
+            </Grid>
+            <Grid item xs={12} sm={4}>
+              <TextField
+                select
+                label="Shift"
+                name="shift"
+                fullWidth
+                value={form.shift}
+                onChange={handleChange}
+                InputLabelProps={{ shrink: true }}
+                SelectProps={{
+                  displayEmpty: true,
+                  renderValue: (id) => shifts.find((s) => s.id === id)?.name || 'No shift',
+                }}
+                helperText={(() => {
+                  const shift = shifts.find((s) => s.id === form.shift);
+                  const times = shift && describeShift(shift.start_time_ist, shift.end_time_ist);
+                  return times ? `${times.ist} · ${times.eastern}` : ' ';
+                })()}
+              >
+                <MenuItem value="">
+                  <em>No shift</em>
+                </MenuItem>
+                {shifts.map((shift) => {
+                  const times = describeShift(shift.start_time_ist, shift.end_time_ist);
+                  return (
+                    <MenuItem key={shift.id} value={shift.id}>
+                      <ListItemText primary={shift.name} secondary={times ? `${times.ist} · ${times.eastern}` : ''} />
+                    </MenuItem>
+                  );
+                })}
+              </TextField>
             </Grid>
           </Grid>
         </DialogContent>

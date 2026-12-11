@@ -59,6 +59,9 @@ class Employee(models.Model):
     organisations = models.ManyToManyField(
         'organisations.Organisation', blank=True, related_name='members'
     )
+    shift = models.ForeignKey(
+        'organisations.Shift', null=True, blank=True, on_delete=models.SET_NULL, related_name='employees'
+    )
     status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='active')
     date_of_joining = models.DateField(null=True, blank=True)
     date_of_separation = models.DateField(null=True, blank=True)

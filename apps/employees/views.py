@@ -26,7 +26,7 @@ class EmployeeViewSet(viewsets.ModelViewSet):
         if self.action in ('retrieve', 'update', 'partial_update', 'destroy', 'dashboard') or scope == 'all':
             queryset = (
                 Employee.objects.all()
-                .select_related('line_manager')
+                .select_related('line_manager', 'shift')
                 .prefetch_related(
                     'organisations',
                     'organisation_profiles__organisation',
@@ -47,14 +47,14 @@ class EmployeeViewSet(viewsets.ModelViewSet):
             return (
                 Employee.objects.filter(organisations__isnull=False)
                 .distinct()
-                .select_related('line_manager')
+                .select_related('line_manager', 'shift')
                 .prefetch_related('organisations')
             )
 
         return (
             Employee.objects.filter(organisations__is_base=True, status='active')
             .distinct()
-            .select_related('line_manager')
+            .select_related('line_manager', 'shift')
             .prefetch_related('organisations')
         )
 

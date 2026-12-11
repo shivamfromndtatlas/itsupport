@@ -1,22 +1,19 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import {
   Alert,
-  Box,
   Button,
   Card,
   CardContent,
-  Chip,
   CircularProgress,
   MenuItem,
   Stack,
   TextField,
-  Tooltip,
   Typography,
 } from '@mui/material';
 import RocketLaunchIcon from '@mui/icons-material/RocketLaunch';
 import RefreshIcon from '@mui/icons-material/Refresh';
-import { DataGrid } from '@mui/x-data-grid';
 import api from '../../api/axios';
+import SureMDMDevicePicker from './SureMDMDevicePicker';
 
 const JOB_PLATFORMS = [
   ['windows', 'Windows'],
@@ -27,52 +24,14 @@ const JOB_PLATFORMS = [
   ['any', 'Any OS'],
 ];
 
-const EMPTY_SELECTION = { type: 'include', ids: new Set() };
-
-const STATUS_COLORS = {
-  DEPLOYED: 'success',
-  PENDING: 'warning',
-  SCHEDULED: 'info',
-  NOT_QUEUED: 'default',
-  UNKNOWN: 'default',
-};
-
-const STATUS_LABELS = {
-  DEPLOYED: 'Deployed',
-  PENDING: 'Pending',
-  SCHEDULED: 'Scheduled',
-  NOT_QUEUED: 'Not queued',
-  UNKNOWN: 'Unknown',
-};
-
-const gridSx = {
-  border: 'none',
-  minWidth: 500,
-  fontSize: 13.5,
-  '& .MuiDataGrid-columnHeaders': { backgroundColor: '#F8FAFC', borderBottom: '1px solid #E2E8F0' },
-  '& .MuiDataGrid-columnHeaderTitle': { fontWeight: 700, fontSize: 12, color: '#64748B', textTransform: 'uppercase', letterSpacing: '0.05em' },
-  '& .MuiDataGrid-cell': { borderBottom: '1px solid #F1F5F9', '&:focus': { outline: 'none' }, '&:focus-within': { outline: 'none' } },
-  '& .MuiDataGrid-footerContainer': { borderTop: '1px solid #E2E8F0', backgroundColor: '#F8FAFC' },
-};
-
 const errorText = (err, fallback) => err.response?.data?.detail || fallback;
-
-function selectedIdsFrom(model, rows) {
-  // DataGrid can report "everything except these" after a header select-all.
-  if (model.type === 'exclude') {
-    return rows.map((row) => row.id).filter((id) => !model.ids.has(id));
-  }
-  return Array.from(model.ids);
-}
 
 function SureMDMDeployPanel({ devices }) {
   const [platform, setPlatform] = useState('windows');
   const [jobs, setJobs] = useState([]);
   const [jobsLoading, setJobsLoading] = useState(false);
   const [jobId, setJobId] = useState('');
-  const [category, setCategory] = useState('all');
-  const [search, setSearch] = useState('');
-  const [selection, setSelection] = useState(EMPTY_SELECTION);
+  const [selectedIds, setSelectedIds] = useState([]);
   const [deploying, setDeploying] = useState(false);
   const [message, setMessage] = useState(null);
   const [statusByDevice, setStatusByDevice] = useState({});
@@ -96,26 +55,6 @@ function SureMDMDeployPanel({ devices }) {
     loadJobs();
   }, [loadJobs]);
 
-  const categories = useMemo(
-    () => Array.from(new Set(devices.map((device) => device.category).filter(Boolean))).sort(),
-    [devices]
-  );
-
-  const filteredDevices = useMemo(() => {
-    const query = search.trim().toLowerCase();
-    return devices.filter((device) => {
-      if (category !== 'all' && device.category !== category) return false;
-      if (!query) return true;
-      return [device.name, device.serial_number, device.system_tag, device.model]
-        .filter(Boolean)
-        .some((value) => String(value).toLowerCase().includes(query));
-    });
-  }, [devices, category, search]);
-
-  const selectedIds = useMemo(
-    () => selectedIdsFrom(selection, filteredDevices),
-    [selection, filteredDevices]
-  );
   const selectedJob = jobs.find((job) => job.job_id === jobId);
 
   const loadStatus = useCallback(async (deviceIds, forJobId) => {
@@ -164,29 +103,6 @@ function SureMDMDeployPanel({ devices }) {
       setDeploying(false);
     }
   };
-
-  const columns = [
-    { field: 'name', headerName: 'Device', flex: 1, minWidth: 180 },
-    { field: 'category', headerName: 'Category', width: 150 },
-    { field: 'platform', headerName: 'Platform', width: 130 },
-    { field: 'serial_number', headerName: 'Serial', width: 150 },
-    {
-      field: 'deploy_status',
-      headerName: 'Deployment',
-      width: 150,
-      sortable: false,
-      renderCell: ({ row }) => {
-        const entry = statusByDevice[row.suremdm_device_id];
-        if (!entry) return <Typography variant="body2" color="text.secondary">—</Typography>;
-        const label = STATUS_LABELS[entry.status] || entry.status;
-        return (
-          <Tooltip title={entry.error || entry.comments || ''}>
-            <Chip size="small" label={label} color={STATUS_COLORS[entry.status] || 'default'} />
-          </Tooltip>
-        );
-      },
-    },
-  ];
 
   return (
     <Card sx={{ borderRadius: 2, boxShadow: 2 }}>
@@ -248,43 +164,11 @@ function SureMDMDeployPanel({ devices }) {
           </Button>
         </Stack>
 
-        <Stack direction={{ xs: 'column', md: 'row' }} spacing={2} sx={{ mb: 2 }}>
-          <TextField
-            select
-            label="Category"
-            size="small"
-            value={category}
-            onChange={(e) => setCategory(e.target.value)}
-            sx={{ minWidth: 200 }}
-          >
-            <MenuItem value="all">All categories</MenuItem>
-            {categories.map((name) => (
-              <MenuItem key={name} value={name}>{name}</MenuItem>
-            ))}
-          </TextField>
-          <TextField
-            label="Search devices"
-            size="small"
-            fullWidth
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-          />
-        </Stack>
-
-        <Box sx={{ overflowX: 'auto', WebkitOverflowScrolling: 'touch' }}>
-          <DataGrid
-            rows={filteredDevices}
-            columns={columns}
-            autoHeight
-            checkboxSelection
-            disableRowSelectionOnClick
-            rowSelectionModel={selection}
-            onRowSelectionModelChange={setSelection}
-            pageSizeOptions={[10, 25, 50]}
-            initialState={{ pagination: { paginationModel: { pageSize: 10 } } }}
-            sx={gridSx}
-          />
-        </Box>
+        <SureMDMDevicePicker
+          devices={devices}
+          statusByDevice={statusByDevice}
+          onSelectedIdsChange={setSelectedIds}
+        />
 
         <Stack
           direction={{ xs: 'column', sm: 'row' }}

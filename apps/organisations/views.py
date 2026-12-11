@@ -1,3 +1,4 @@
+from django.db.models import Count
 from rest_framework import status, viewsets
 from rest_framework.decorators import action
 from rest_framework.permissions import IsAuthenticated
@@ -6,14 +7,15 @@ from rest_framework.response import Response
 from apps.employees.models import Employee
 from apps.employees.base_org_assignment import skip_base_org_assignment
 from apps.employees.serializers import EmployeeSerializer
-from apps.organisations.models import Organisation, OrganisationLocation, OrganisationMemberProfile
+from apps.organisations.models import Organisation, OrganisationLocation, OrganisationMemberProfile, Shift
 from apps.organisations.serializers import (
     OrganisationLocationSerializer,
     OrganisationMemberAssignmentSerializer,
     OrganisationMemberProfileSerializer,
     OrganisationSerializer,
+    ShiftSerializer,
 )
-from apps.users.permissions import IsSuperAdmin
+from apps.users.permissions import IsHROrSuperAdmin, IsITOrHROrSuperAdmin, IsSuperAdmin
 
 
 def _generate_employee_id():
@@ -189,3 +191,22 @@ class OrganisationViewSet(viewsets.ModelViewSet):
             return Response({'detail': 'Location not found.'}, status=status.HTTP_404_NOT_FOUND)
         location.delete()
         return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+class ShiftViewSet(viewsets.ModelViewSet):
+    """Named shifts of the base organisation (times in IST).
+
+    Read: IT, HR or super admin (the employee form lists them).
+    Write: HR or super admin.
+    """
+
+    serializer_class = ShiftSerializer
+    pagination_class = None
+
+    def get_queryset(self):
+        return Shift.objects.annotate(employee_count=Count('employees'))
+
+    def get_permissions(self):
+        if self.action in ('create', 'update', 'partial_update', 'destroy'):
+            return [IsHROrSuperAdmin()]
+        return [IsITOrHROrSuperAdmin()]
