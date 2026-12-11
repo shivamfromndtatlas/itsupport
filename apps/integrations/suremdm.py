@@ -30,37 +30,12 @@ class SureMDMClient:
             'Accept': 'application/json',
         }
 
-    def post(self, path, payload):
-        url = urljoin(self.base_url, path.lstrip('/'))
-        data = json.dumps(payload).encode('utf-8')
-        request = Request(url, data=data, headers=self._headers(), method='POST')
-        opener = build_opener(ProxyHandler({}))
-
-        try:
-            with opener.open(request, timeout=self.timeout) as response:
-                raw = response.read().decode('utf-8')
-                return response.status, json.loads(raw) if raw else {}
-        except HTTPError as exc:
-            raw = exc.read().decode('utf-8', 'replace')
-            if exc.code == 401:
-                message = (
-                    'SureMDM rejected the connection. Re-enter and save the SureMDM '
-                    'username, account password, and API key, then test again.'
-                )
-            else:
-                message = upstream_error_detail(raw, exc.reason) or 'SureMDM request failed.'
-                message = f'SureMDM returned HTTP {exc.code}: {message}'
-            raise SureMDMError(message, status_code=exc.code) from exc
-        except (URLError, TimeoutError) as exc:
-            raise SureMDMError(f'Could not reach SureMDM: {getattr(exc, "reason", exc)}') from exc
-        except ValueError as exc:
-            raise SureMDMError('SureMDM returned a response that was not valid JSON.') from exc
-
-    def get(self, path, params=None):
+    def _send(self, method, path, payload=None, params=None):
         url = urljoin(self.base_url, path.lstrip('/'))
         if params:
             url = f'{url}?{urlencode(params)}'
-        request = Request(url, headers=self._headers(), method='GET')
+        data = json.dumps(payload).encode('utf-8') if payload is not None else None
+        request = Request(url, data=data, headers=self._headers(), method=method)
         opener = build_opener(ProxyHandler({}))
 
         try:
@@ -82,6 +57,15 @@ class SureMDMClient:
             raise SureMDMError(f'Could not reach SureMDM: {getattr(exc, "reason", exc)}') from exc
         except ValueError as exc:
             raise SureMDMError('SureMDM returned a response that was not valid JSON.') from exc
+
+    def post(self, path, payload):
+        return self._send('POST', path, payload)
+
+    def get(self, path, params=None):
+        return self._send('GET', path, params=params)
+
+    def delete(self, path, payload=None):
+        return self._send('DELETE', path, payload)
 
     def _first_list(self, data, *keys):
         if isinstance(data, list):
@@ -151,17 +135,10 @@ class SureMDMClient:
         self.post('dynamicjob', payload)
         return True
 
-    def search_jobs(self, platform='windows', search='', limit=200):
-        """
-        List jobs already built in the SureMDM console (POST /api/v2/job/Search).
-
-        SureMDM expects SearchValue base64-encoded; an empty string matches
-        every job. Platform values are lowercase ("windows", "android", ...),
-        and "any" covers jobs that are not tied to one platform.
-        """
+    def _search_job_rows(self, platform, term, limit):
         payload = {
             'Platform': platform,
-            'SearchValue': base64.b64encode(search.encode()).decode(),
+            'SearchValue': base64.b64encode(term.encode()).decode(),
             'Limit': limit,
             'Offset': 0,
             'SortColumn': 'JobName',
@@ -169,6 +146,46 @@ class SureMDMClient:
         }
         _, data = self.post('v2/job/Search', payload)
         return self._first_list(data, 'rows', 'Rows')
+
+    def search_jobs(self, platform='windows', search='', limit=200):
+        """
+        List jobs already built in the SureMDM console (POST /api/v2/job/Search).
+
+        How the live API actually behaves (checked against a tenant, Dec 2026):
+        * An empty SearchValue is rejected with HTTP 400 "Something went
+          wrong!", so it cannot be used to list everything.
+        * The Platform field does not filter: the search text is matched
+          against the job's columns, Platform included, and jobs of every
+          platform come back.
+        So with no search text we search for the platform name (plus "any",
+        for jobs that run on any OS), and the platform filter is applied
+        here. Folder rows are dropped.
+
+        SearchValue is base64-encoded. Platform values are lowercase
+        ("windows", "android", ...); "any" means jobs not tied to one OS.
+        """
+        platform = (platform or 'windows').lower()
+        search = (search or '').strip()
+        if search:
+            terms = [search]
+        elif platform == 'any':
+            terms = ['any']
+        else:
+            terms = [platform, 'any']
+
+        jobs = {}
+        for term in terms:
+            for row in self._search_job_rows(platform, term, limit):
+                if not isinstance(row, dict) or str(row.get('Type') or '').lower() == 'folder':
+                    continue
+                job_platform = str(row.get('Platform') or '').lower()
+                if platform != 'any' and job_platform not in (platform, 'any'):
+                    continue
+                if platform == 'any' and job_platform != 'any':
+                    continue
+                key = row.get('JobID') or row.get('JobId') or id(row)
+                jobs.setdefault(key, row)
+        return sorted(jobs.values(), key=lambda row: str(row.get('JobName') or '').lower())
 
     def apply_job(self, job_id, device_ids, download_type='2'):
         """
@@ -185,6 +202,76 @@ class SureMDMClient:
         _, data = self.post('v2/jobassignment', payload)
         if isinstance(data, dict) and data.get('status') is False:
             raise SureMDMError(data.get('message') or 'SureMDM failed to apply the job.')
+        return True
+
+    def create_file_transfer_job(self, name, file_name, device_path, execute=False, platform='windows', folder_id=None):
+        """
+        Create a File Transfer job (POST /api/v2/job) and return (job_id, sub_job_id).
+
+        The file itself is uploaded afterwards against those IDs (see
+        get_upload_url / upload_file). With execute=True the Windows agent
+        runs the file (as SYSTEM) once it is copied to device_path. The
+        payload's pre/post execution script fields are ignored by the agent
+        (checked on a live device, Dec 2026), so they are not sent.
+        """
+        details = {
+            'LocalPath': file_name,
+            'DevicePath': device_path,
+            'Install': bool(execute),
+            'UseBasicAuthentication': False,
+            'IsHttpUrl': False,
+            'HttpUserName': '',
+            'HttpPassword': '',
+            'IsSilent': True,
+            'ExecutePath': (device_path + file_name) if execute else '',
+            'CurrentUser': False,
+            'JobNameXML': file_name,
+            'FromAppStore': False,
+        }
+        payload = {
+            'JobName': name,
+            'FolderId': folder_id,
+            'JobType': 'File Transfer',
+            'Platform': platform,
+            # A list of base64 strings: the live API answers a bare string with
+            # HTTP 400 "Something went wrong!" (checked Dec 2026).
+            'PayLoad': [base64.b64encode(json.dumps(details).encode('utf-8')).decode()],
+        }
+        _, data = self.post('v2/job', payload)
+        if isinstance(data, dict) and (data.get('status') is False or str(data.get('Status')).lower() == 'false'):
+            raise SureMDMError(data.get('message') or 'SureMDM could not create the job.')
+        raw_ids = data.get('data') if isinstance(data, dict) else ''
+        ids = str(raw_ids or '').split(',')
+        if len(ids) < 2 or not ids[0].strip() or not ids[1].strip():
+            raise SureMDMError('SureMDM created the job but did not return its upload IDs.')
+        return ids[0].strip(), ids[1].strip()
+
+    def get_upload_url(self, job_id, sub_job_id, file_name, file_size):
+        """Signed URL to upload a File Transfer job's file to (POST /api/v2/upload/uploadfile)."""
+        payload = {'JobID': job_id, 'SubJobID': sub_job_id, 'FileName': file_name, 'FileSize': int(file_size)}
+        _, data = self.post('v2/upload/uploadfile', payload)
+        url = data.get('data') if isinstance(data, dict) else None
+        if not url or not str(url).startswith('http'):
+            raise SureMDMError((data or {}).get('message') or 'SureMDM did not return an upload URL.')
+        return str(url)
+
+    def upload_file(self, signed_url, content, content_type='application/octet-stream', timeout=120):
+        """PUT the file bytes to a signed upload URL from get_upload_url."""
+        request = Request(signed_url, data=content, headers={'Content-Type': content_type}, method='PUT')
+        opener = build_opener(ProxyHandler({}))
+        try:
+            with opener.open(request, timeout=timeout) as response:
+                response.read()
+                return True
+        except HTTPError as exc:
+            raise SureMDMError(f'Uploading the file to SureMDM storage failed (HTTP {exc.code}).', status_code=exc.code) from exc
+        except (URLError, TimeoutError) as exc:
+            raise SureMDMError(f'Could not reach SureMDM storage: {getattr(exc, "reason", exc)}') from exc
+
+    def delete_job(self, job_id, folder_id=None):
+        """Delete a job from the SureMDM console (DELETE /api/v2/job)."""
+        payload = {'FolderId': folder_id, 'JobID': json.dumps([str(job_id)]), 'JobType': 'JOBS'}
+        self.delete('v2/job', payload)
         return True
 
     def device_job_queue(self, device_id, show_all=True):

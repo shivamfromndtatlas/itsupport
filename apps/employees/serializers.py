@@ -1,6 +1,6 @@
 from rest_framework import serializers
 
-from apps.organisations.models import Organisation
+from apps.organisations.models import Organisation, Shift
 from apps.inventory.serializers import AssetSerializer, SoftwareLicenseSerializer
 from apps.allocation.models import AssetAllocation, LicenseAllocation
 from . import alias_rules
@@ -49,6 +49,12 @@ class OrganisationReferenceSerializer(serializers.ModelSerializer):
     class Meta:
         model = Organisation
         fields = ['id', 'name', 'logo', 'is_base']
+
+
+class ShiftReferenceSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = Shift
+        fields = ['id', 'name', 'start_time_ist', 'end_time_ist']
 
 
 class EmployeeAssetAllocationSerializer(serializers.ModelSerializer):
@@ -119,6 +125,10 @@ class EmployeeSerializer(EmployeeIdDisplayMixin, serializers.ModelSerializer):
         many=True, queryset=Organisation.objects.all(), required=False
     )
     organisation_details = OrganisationReferenceSerializer(source='organisations', many=True, read_only=True)
+    shift = serializers.PrimaryKeyRelatedField(
+        queryset=Shift.objects.all(), required=False, allow_null=True
+    )
+    shift_detail = ShiftReferenceSerializer(source='shift', read_only=True)
     # Declared explicitly so "NA" is accepted for any number of employees; real
     # IDs are still checked for uniqueness in validate_employee_id().
     employee_id = EmployeeIdField()
@@ -140,6 +150,8 @@ class EmployeeSerializer(EmployeeIdDisplayMixin, serializers.ModelSerializer):
             'line_manager_detail',
             'organisations',
             'organisation_details',
+            'shift',
+            'shift_detail',
             'status',
             'date_of_joining',
             'date_of_separation',

@@ -292,3 +292,84 @@ class SureMDMConnection(models.Model):
 
     def __str__(self):
         return f'SureMDM ({self.base_url})'
+
+
+class ShiftInactivityAlert(models.Model):
+    """An employee's SureMDM device stayed offline during their shift.
+
+    Opened once the device has been offline for the inactivity threshold
+    (30 minutes by default) inside the employee's shift window; resolved when
+    the device comes back online or the shift ends. At most one alert per
+    employee is open at a time.
+    """
+
+    RESOLVED_BACK_ONLINE = 'back_online'
+    RESOLVED_SHIFT_ENDED = 'shift_ended'
+    RESOLVED_NO_LONGER_TRACKED = 'no_longer_tracked'
+    RESOLUTION_CHOICES = [
+        (RESOLVED_BACK_ONLINE, 'Device back online'),
+        (RESOLVED_SHIFT_ENDED, 'Shift ended'),
+        (RESOLVED_NO_LONGER_TRACKED, 'No longer tracked'),
+    ]
+
+    employee = models.ForeignKey(
+        'employees.Employee', on_delete=models.CASCADE, related_name='inactivity_alerts'
+    )
+    # Snapshots, so history still reads correctly after a shift or device changes.
+    shift_name = models.CharField(max_length=100)
+    shift_start = models.DateTimeField()
+    shift_end = models.DateTimeField()
+    device_names = models.CharField(max_length=500, blank=True)
+    inactive_since = models.DateTimeField()
+    detected_at = models.DateTimeField(auto_now_add=True)
+    resolved_at = models.DateTimeField(null=True, blank=True)
+    resolution = models.CharField(max_length=30, choices=RESOLUTION_CHOICES, blank=True)
+    acknowledged_at = models.DateTimeField(null=True, blank=True)
+    acknowledged_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL, related_name='+'
+    )
+
+    class Meta:
+        db_table = 'shift_inactivity_alerts'
+        ordering = ['-inactive_since']
+        indexes = [models.Index(fields=['resolved_at'])]
+
+    def __str__(self):
+        return f'{self.employee} inactive since {self.inactive_since:%Y-%m-%d %H:%M}'
+
+
+class SureMDMWallpaper(models.Model):
+    """A desktop wallpaper pushed to Windows devices through SureMDM.
+
+    Saving one creates a SureMDM File Transfer job that copies the image to
+    C:\ProgramData\CompanyWallpaper\ and then runs the wallpaper script
+    (scripts/suremdm/Set-Wallpaper.ps1). The job is applied to devices with
+    the regular SureMDM deploy endpoint.
+    """
+
+    STYLE_CHOICES = [
+        ('Fill', 'Fill'),
+        ('Fit', 'Fit'),
+        ('Stretch', 'Stretch'),
+        ('Center', 'Center'),
+        ('Tile', 'Tile'),
+        ('Span', 'Span'),
+    ]
+
+    name = models.CharField(max_length=150)
+    image = models.ImageField(upload_to='wallpapers/')
+    style = models.CharField(max_length=10, choices=STYLE_CHOICES, default='Fill')
+    lock = models.BooleanField(default=False)
+    device_file_name = models.CharField(max_length=100, blank=True)
+    suremdm_job_id = models.CharField(max_length=100, blank=True)
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL, related_name='+'
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        db_table = 'suremdm_wallpapers'
+        ordering = ['-created_at']
+
+    def __str__(self):
+        return self.name

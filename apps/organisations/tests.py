@@ -2,7 +2,7 @@ from django.urls import reverse
 from rest_framework.test import APITestCase
 
 from apps.employees.models import Employee
-from apps.organisations.models import Organisation, OrganisationLocation, OrganisationMemberProfile
+from apps.organisations.models import Organisation, OrganisationLocation, OrganisationMemberProfile, Shift
 from apps.users.models import User
 
 
@@ -290,3 +290,98 @@ class OrganisationTests(APITestCase):
         self.assertEqual(location.name, 'Head Office')
         self.assertEqual(location.address, 'H36A, Saket')
         self.assertEqual(location.notes, 'Main office')
+
+
+class ShiftTests(APITestCase):
+    def setUp(self):
+        self.user = User.objects.create_user(
+            email='hr@example.com',
+            password='password',
+            full_name='HR User',
+            role='hr',
+        )
+        self.client.force_authenticate(self.user)
+        self.employee = Employee.objects.create(
+            employee_id='EMP100',
+            full_name='Shift Worker',
+            official_email='worker@example.com',
+        )
+
+    def test_create_and_list_shift(self):
+        response = self.client.post(
+            reverse('shift-list'),
+            {'name': 'US Day', 'start_time_ist': '18:30', 'end_time_ist': '03:30'},
+            format='json',
+        )
+        self.assertEqual(response.status_code, 201, response.data)
+        self.assertEqual(response.data['start_time_ist'], '18:30:00')
+
+        response = self.client.get(reverse('shift-list'))
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual([s['name'] for s in response.data], ['US Day'])
+        self.assertEqual(response.data[0]['employee_count'], 0)
+
+    def test_duplicate_shift_name_rejected(self):
+        Shift.objects.create(name='US Day', start_time_ist='18:30', end_time_ist='03:30')
+        response = self.client.post(
+            reverse('shift-list'),
+            {'name': 'us day', 'start_time_ist': '09:00', 'end_time_ist': '18:00'},
+            format='json',
+        )
+        self.assertEqual(response.status_code, 400)
+
+    def test_same_start_and_end_rejected(self):
+        response = self.client.post(
+            reverse('shift-list'),
+            {'name': 'Broken', 'start_time_ist': '09:00', 'end_time_ist': '09:00'},
+            format='json',
+        )
+        self.assertEqual(response.status_code, 400)
+
+    def test_assign_shift_to_employee(self):
+        shift = Shift.objects.create(name='US Day', start_time_ist='18:30', end_time_ist='03:30')
+        response = self.client.patch(
+            reverse('employee-detail', args=[self.employee.id]),
+            {'shift': shift.id},
+            format='json',
+        )
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assertEqual(response.data['shift'], shift.id)
+        self.assertEqual(response.data['shift_detail']['name'], 'US Day')
+
+        response = self.client.get(reverse('shift-list'))
+        self.assertEqual(response.data[0]['employee_count'], 1)
+
+        response = self.client.patch(
+            reverse('employee-detail', args=[self.employee.id]),
+            {'shift': None},
+            format='json',
+        )
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assertIsNone(response.data['shift_detail'])
+
+    def test_deleting_shift_unassigns_employees(self):
+        shift = Shift.objects.create(name='US Day', start_time_ist='18:30', end_time_ist='03:30')
+        self.employee.shift = shift
+        self.employee.save()
+
+        response = self.client.delete(reverse('shift-detail', args=[shift.id]))
+        self.assertEqual(response.status_code, 204)
+        self.employee.refresh_from_db()
+        self.assertIsNone(self.employee.shift)
+
+    def test_plain_employee_role_cannot_manage_shifts(self):
+        viewer = User.objects.create_user(
+            email='staff@example.com', password='password', full_name='Staff', role='employee',
+        )
+        self.client.force_authenticate(viewer)
+        response = self.client.post(
+            reverse('shift-list'),
+            {'name': 'US Day', 'start_time_ist': '18:30', 'end_time_ist': '03:30'},
+            format='json',
+        )
+        self.assertEqual(response.status_code, 403)
+
+    def test_organisation_list_still_resolves(self):
+        response = self.client.get(reverse('organisation-list'))
+        self.assertEqual(response.status_code, 200)

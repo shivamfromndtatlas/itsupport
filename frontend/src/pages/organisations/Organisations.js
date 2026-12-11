@@ -36,6 +36,7 @@ import PlaceIcon from '@mui/icons-material/Place';
 import api from '../../api/axios';
 import DataTable from '../../components/common/DataTable';
 import EmployeeLink from '../../components/common/EmployeeLink';
+import ShiftsPanel from './ShiftsPanel';
 
 const STATUS_OPTIONS = ['active', 'inactive', 'on_leave'];
 const STATUS_COLORS = { active: 'success', inactive: 'default', on_leave: 'warning' };
@@ -591,6 +592,7 @@ function Organisations() {
         >
           <Tab label="Members Dashboard" />
           <Tab label="Organisations Directory & Setup" />
+          <Tab label="Shifts" />
         </Tabs>
       </Paper>
 
@@ -936,6 +938,8 @@ function Organisations() {
           </Grid>
         </Grid>
       )}
+
+      {tab === 2 && <ShiftsPanel />}
 
       {/* Locations Management Dialog */}
       <Dialog

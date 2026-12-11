@@ -42,6 +42,7 @@ import { exportActiveTimeReportPdf } from './activeTimeReportPdf';
 import TrellixPanel from './TrellixPanel';
 import SynthesiaPanel from './SynthesiaPanel';
 import SureMDMDeployPanel from './SureMDMDeployPanel';
+import SureMDMWallpaperPanel from './SureMDMWallpaperPanel';
 import TeamViewerPanel from './TeamViewerPanel';
 import DellSupportPanel from './DellSupportPanel';
 
@@ -777,6 +778,10 @@ function SureMDMPanel() {
 
         <Grid item xs={12}>
           <SureMDMDeployPanel devices={devices} />
+        </Grid>
+
+        <Grid item xs={12}>
+          <SureMDMWallpaperPanel devices={devices} />
         </Grid>
 
         <Grid item xs={12}>

@@ -78,3 +78,25 @@ class OrganisationLocation(models.Model):
     def __str__(self):
         return f'{self.name} — {self.organisation.name}'
 
+
+
+class Shift(models.Model):
+    """A named working shift of the base organisation, with times in IST.
+
+    The portal shows the US Eastern equivalent next to the IST times. A shift
+    may cross midnight (end earlier than start). Employees are assigned one
+    shift each via Employee.shift.
+    """
+
+    name = models.CharField(max_length=100, unique=True)
+    start_time_ist = models.TimeField()
+    end_time_ist = models.TimeField()
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = 'organisation_shifts'
+        ordering = ['start_time_ist', 'name']
+
+    def __str__(self):
+        return f'{self.name} ({self.start_time_ist:%H:%M}-{self.end_time_ist:%H:%M} IST)'

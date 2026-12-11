@@ -1,6 +1,6 @@
 from rest_framework import serializers
 
-from apps.organisations.models import Organisation, OrganisationLocation, OrganisationMemberProfile
+from apps.organisations.models import Organisation, OrganisationLocation, OrganisationMemberProfile, Shift
 from apps.employees.models import Employee
 
 CORE_PROCESS_MAP = dict(Employee.CORE_PROCESS_CHOICES)
@@ -161,3 +161,38 @@ class OrganisationLocationSerializer(serializers.ModelSerializer):
             'updated_at',
         ]
         read_only_fields = ['id', 'organisation', 'created_at', 'updated_at']
+
+
+class ShiftSerializer(serializers.ModelSerializer):
+    employee_count = serializers.IntegerField(read_only=True, default=0)
+
+    class Meta:
+        model = Shift
+        fields = [
+            'id',
+            'name',
+            'start_time_ist',
+            'end_time_ist',
+            'employee_count',
+            'created_at',
+            'updated_at',
+        ]
+        read_only_fields = ['id', 'employee_count', 'created_at', 'updated_at']
+
+    def validate_name(self, value):
+        value = value.strip()
+        if not value:
+            raise serializers.ValidationError('Shift name is required.')
+        queryset = Shift.objects.filter(name__iexact=value)
+        if self.instance:
+            queryset = queryset.exclude(pk=self.instance.pk)
+        if queryset.exists():
+            raise serializers.ValidationError('A shift with this name already exists.')
+        return value
+
+    def validate(self, attrs):
+        start = attrs.get('start_time_ist', getattr(self.instance, 'start_time_ist', None))
+        end = attrs.get('end_time_ist', getattr(self.instance, 'end_time_ist', None))
+        if start is not None and start == end:
+            raise serializers.ValidationError('Shift start and end times must differ.')
+        return attrs
