@@ -45,3 +45,6 @@ Thumbs.db
 *.sw?
 
 !.env.example
+
+# Database exports (contain personal data)
+db_exports/
