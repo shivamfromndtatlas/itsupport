@@ -4,6 +4,7 @@ from rest_framework.routers import DefaultRouter
 from .views import (
     DellSupportConnectionView,
     DellSupportViewSet,
+    IntegrationsOverviewView,
     SureMDMConnectionView,
     SureMDMViewSet,
     SynthesiaConnectionView,
@@ -15,6 +16,7 @@ from .views import (
     TrellixViewSet,
 )
 from .views_google_drive_sharing import GoogleDriveSharingViewSet
+from .views_device_activity import DeviceActivityReportView
 from .views_shift_activity import ShiftActivityViewSet
 from .views_wallpaper import SureMDMWallpaperViewSet
 from .views_google_workspace import GoogleWorkspaceConnectionViewSet, GoogleWorkspaceViewSet
@@ -33,6 +35,8 @@ router.register(r'google-drive-sharing', GoogleDriveSharingViewSet, basename='go
 router.register(r'shift-activity', ShiftActivityViewSet, basename='shift-activity')
 
 urlpatterns = [
+    path('overview/', IntegrationsOverviewView.as_view(), name='integrations-overview'),
+    path('device-activity/', DeviceActivityReportView.as_view(), name='device-activity-report'),
     path('suremdm/connection/', SureMDMConnectionView.as_view(), name='suremdm-connection'),
     path('trellix/connection/', TrellixConnectionView.as_view(), name='trellix-connection'),
     path('synthesia/connection/', SynthesiaConnectionView.as_view(), name='synthesia-connection'),

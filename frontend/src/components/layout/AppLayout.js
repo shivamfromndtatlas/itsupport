@@ -38,6 +38,7 @@ import ExpandLess from '@mui/icons-material/ExpandLess';
 import ExpandMore from '@mui/icons-material/ExpandMore';
 import TuneIcon from '@mui/icons-material/Tune';
 import CloudSyncIcon from '@mui/icons-material/CloudSync';
+import InsightsIcon from '@mui/icons-material/Insights';
 import GoogleIcon from '@mui/icons-material/Google';
 import KeyboardArrowDownIcon from '@mui/icons-material/KeyboardArrowDown';
 import { useAuth } from '../../context/AuthContext';
@@ -82,7 +83,8 @@ const NAV_SECTIONS = [
       { label: 'Asset Allocation', icon: <SwapHorizIcon sx={{ fontSize: 20 }} />, path: '/allocation', roles: ['super_admin', 'it_specialist'] },
       { label: 'SOP Management', icon: <MenuBookIcon sx={{ fontSize: 20 }} />, path: '/sop', roles: ['super_admin', 'it_specialist'] },
       { label: 'Inventory Config', icon: <TuneIcon sx={{ fontSize: 20 }} />, path: '/inventory/config', roles: ['super_admin', 'it_specialist'] },
-      { label: 'Sure MDM', icon: <CloudSyncIcon sx={{ fontSize: 20 }} />, path: '/integrations', roles: ['super_admin', 'it_specialist'] },
+      { label: 'Integrations Dashboard', icon: <InsightsIcon sx={{ fontSize: 20 }} />, path: '/integrations-dashboard', roles: ['super_admin', 'it_specialist'] },
+      { label: 'Integrations', icon: <CloudSyncIcon sx={{ fontSize: 20 }} />, path: '/integrations', roles: ['super_admin', 'it_specialist'] },
       { label: 'Google Workspace', icon: <GoogleIcon sx={{ fontSize: 20 }} />, path: '/google-workspace', roles: ['super_admin', 'it_specialist'] },
     ],
   },

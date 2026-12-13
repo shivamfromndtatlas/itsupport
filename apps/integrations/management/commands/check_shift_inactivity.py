@@ -1,6 +1,7 @@
 from django.core.management.base import BaseCommand, CommandError
 
 from apps.integrations.shift_activity import run_inactivity_check
+from apps.integrations.shift_reports import record_pending_if_due
 
 
 class Command(BaseCommand):
@@ -18,3 +19,6 @@ class Command(BaseCommand):
             f"On shift: {summary['on_shift']}, tracked: {summary['tracked']}, "
             f"alerts opened: {summary['opened']}, resolved: {summary['resolved']}"
         )
+        recorded = record_pending_if_due()
+        if recorded:
+            self.stdout.write(f'Recorded {recorded} finished shift day(s) for reports.')

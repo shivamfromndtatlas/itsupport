@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Alert, Box, Button, Card, Chip, IconButton, Tooltip, Typography } from '@mui/material';
 import PowerOffIcon from '@mui/icons-material/PowerSettingsNew';
+import KeyboardIcon from '@mui/icons-material/KeyboardAltOutlined';
 import DoneIcon from '@mui/icons-material/Done';
 import ArrowForwardIcon from '@mui/icons-material/ArrowForward';
 import api from '../../api/axios';
@@ -77,8 +78,8 @@ function InactivityAlertsCard() {
           </Typography>
           <Typography color="text.secondary" sx={{ fontSize: 12.5, mt: 0.25 }}>
             {active.length || acknowledged.length
-              ? `Devices offline for ${state.threshold}+ minutes during the employee's shift (SureMDM).`
-              : `No one on shift has been offline for ${state.threshold}+ minutes.`}
+              ? `Devices offline, or online with no keyboard or mouse input, for ${state.threshold}+ minutes during the employee's shift.`
+              : `No one on shift has been inactive for ${state.threshold}+ minutes.`}
             {lastChecked && ` Last checked ${lastChecked.ist}.`}
           </Typography>
         </Box>
@@ -97,6 +98,8 @@ function InactivityAlertsCard() {
       {[...active, ...acknowledged].map((alert) => {
         const since = formatInstant(alert.inactive_since);
         const dismissed = Boolean(alert.acknowledged_at);
+        const idle = alert.reason === 'idle';
+        const ReasonIcon = idle ? KeyboardIcon : PowerOffIcon;
         return (
           <Box
             key={alert.id}
@@ -110,7 +113,9 @@ function InactivityAlertsCard() {
               opacity: dismissed ? 0.6 : 1,
             }}
           >
-            <PowerOffIcon sx={{ color: dismissed ? 'text.disabled' : 'error.main', fontSize: 20 }} />
+            <Tooltip title={idle ? 'Online, but no keyboard or mouse input' : 'Device offline'}>
+              <ReasonIcon sx={{ color: dismissed ? 'text.disabled' : 'error.main', fontSize: 20 }} />
+            </Tooltip>
             <Box sx={{ flex: 1, minWidth: 0 }}>
               <Typography sx={{ fontSize: 14 }}>
                 <strong>{alert.employee_name}</strong> is inactive since <strong>{since?.ist}</strong>
@@ -119,7 +124,7 @@ function InactivityAlertsCard() {
               <Typography color="text.secondary" sx={{ fontSize: 12 }}>
                 {alert.shift_name}
                 {alert.device_names ? ` · ${alert.device_names}` : ''}
-                {` · offline ${formatMinutes(minutesSince(alert.inactive_since, now))}`}
+                {` · ${idle ? 'no input for' : 'offline'} ${formatMinutes(minutesSince(alert.inactive_since, now))}`}
                 {dismissed && alert.acknowledged_by_name ? ` · dismissed by ${alert.acknowledged_by_name}` : ''}
               </Typography>
             </Box>

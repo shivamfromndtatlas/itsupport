@@ -6,7 +6,7 @@ frontend per widget.
 """
 from datetime import timedelta
 
-from django.db.models import Count, Q, Sum
+from django.db.models import Count, Q
 from django.db.models.functions import TruncDate
 from django.utils import timezone
 from django.utils.dateparse import parse_date
@@ -25,6 +25,7 @@ from apps.integrations.models import (
     TeamViewerConnection,
     TrellixConnection,
 )
+from apps.inventory.device_seats import device_usage_for, seat_totals
 from apps.inventory.models import Asset, SoftwareLicense
 from apps.onboarding.models import NewJoinerRequest
 from apps.tickets.models import Ticket
@@ -177,10 +178,8 @@ def _inventory_section():
             expiring.append((expiry, asset, days_left))
     expiring.sort(key=lambda item: (item[2] < 0, item[0] if item[2] >= 0 else -item[0].toordinal()))
 
-    limited = SoftwareLicense.objects.filter(is_unlimited=False)
-    seats = limited.aggregate(total=Sum('total_seats'), available=Sum('available_seats'))
-    total_seats = seats['total'] or 0
-    available_seats = seats['available'] or 0
+    licenses = list(SoftwareLicense.objects.all())
+    seats = seat_totals(licenses, device_usage_for(licenses))
 
     recent_allocations = (
         AssetAllocation.objects.select_related('asset__asset_type', 'employee')
@@ -204,11 +203,9 @@ def _inventory_section():
             for expiry, a, days_left in expiring[:6]
         ],
         'licenses': {
-            'total': SoftwareLicense.objects.count(),
-            'total_seats': total_seats,
-            'used_seats': total_seats - available_seats,
-            'available_seats': available_seats,
-            'unlimited': SoftwareLicense.objects.filter(is_unlimited=True).count(),
+            'total': len(licenses),
+            **seats,
+            'unlimited': sum(1 for item in licenses if item.is_unlimited),
         },
         'recent_allocations': [
             {

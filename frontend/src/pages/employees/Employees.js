@@ -22,6 +22,10 @@ import {
   Select,
   OutlinedInput,
   Checkbox,
+  FormControlLabel,
+  FormGroup,
+  FormHelperText,
+  FormLabel,
   ListItemText,
   Stack,
   Typography,
@@ -34,7 +38,7 @@ import EmployeeLink from '../../components/common/EmployeeLink';
 import AliasNameField from '../../components/common/AliasNameField';
 import api from '../../api/axios';
 import { useAuth } from '../../context/AuthContext';
-import { describeShift } from '../organisations/shiftTime';
+import { DEFAULT_SHIFT_WEEKDAYS, WEEKDAYS, describeShift, describeWeekdays } from '../organisations/shiftTime';
 
 const STATUS_OPTIONS = ['active', 'inactive', 'on_leave'];
 const STATUS_COLORS = { active: 'success', inactive: 'default', on_leave: 'warning' };
@@ -63,6 +67,7 @@ const EMPTY_FORM = {
   status: 'active',
   organisations: [],
   shift: '',
+  shift_weekdays: DEFAULT_SHIFT_WEEKDAYS,
 };
 
 const buildEmployeePayload = (form) => ({
@@ -74,6 +79,7 @@ const buildEmployeePayload = (form) => ({
   designation: form.designation || '',
   organisations: form.organisations || [],
   shift: form.shift || null,
+  shift_weekdays: form.shift_weekdays || DEFAULT_SHIFT_WEEKDAYS,
 });
 
 const extractErrorMessage = (error, fallback) => {
@@ -262,11 +268,18 @@ function Employees() {
       status: row.status || 'active',
       organisations: row.organisations || [],
       shift: row.shift || '',
+      shift_weekdays: Array.isArray(row.shift_weekdays) ? row.shift_weekdays : DEFAULT_SHIFT_WEEKDAYS,
     });
     setDialogOpen(true);
   };
 
   const handleChange = (e) => setForm({ ...form, [e.target.name]: e.target.value });
+
+  const toggleShiftWeekday = (day) => {
+    const current = form.shift_weekdays || DEFAULT_SHIFT_WEEKDAYS;
+    const next = current.includes(day) ? current.filter((d) => d !== day) : [...current, day];
+    setForm({ ...form, shift_weekdays: next.sort((a, b) => a - b) });
+  };
 
   const handleSave = async () => {
     setSaving(true);
@@ -331,15 +344,19 @@ function Employees() {
     {
       field: 'shift_detail',
       headerName: 'Shift',
-      width: 170,
+      width: 220,
       valueGetter: (value, row) => row?.shift_detail?.name || '',
       renderCell: ({ row }) => {
         const shift = row.shift_detail;
         if (!shift) return '—';
         const times = describeShift(shift.start_time_ist, shift.end_time_ist);
+        const days = describeWeekdays(row.shift_weekdays);
         return (
-          <Tooltip title={times ? `${times.ist} · ${times.eastern}` : ''}>
-            <Chip label={shift.name} size="small" variant="outlined" />
+          <Tooltip title={times ? `${times.ist} · ${times.eastern} · ${days}` : days}>
+            <Stack direction="row" spacing={0.75} alignItems="center" sx={{ height: '100%' }}>
+              <Chip label={shift.name} size="small" variant="outlined" />
+              <Typography variant="caption" color="text.secondary" noWrap>{days}</Typography>
+            </Stack>
           </Tooltip>
         );
       },
@@ -626,6 +643,30 @@ function Employees() {
                 })}
               </TextField>
             </Grid>
+            {form.shift && (
+              <Grid item xs={12}>
+                <FormLabel component="legend" sx={{ fontSize: 13 }}>Shift days</FormLabel>
+                <FormGroup row>
+                  {WEEKDAYS.map((day) => (
+                    <FormControlLabel
+                      key={day.value}
+                      label={day.label}
+                      control={(
+                        <Checkbox
+                          size="small"
+                          checked={(form.shift_weekdays || DEFAULT_SHIFT_WEEKDAYS).includes(day.value)}
+                          onChange={() => toggleShiftWeekday(day.value)}
+                        />
+                      )}
+                    />
+                  ))}
+                </FormGroup>
+                <FormHelperText sx={{ mt: 0 }}>
+                  Shift activity and inactivity alerts are tracked on these days only, using the same shift times.
+                  Overnight shifts count on the day they start.
+                </FormHelperText>
+              </Grid>
+            )}
           </Grid>
         </DialogContent>
         <DialogActions>

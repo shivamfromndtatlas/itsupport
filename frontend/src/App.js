@@ -22,6 +22,7 @@ import InventoryConfig from './pages/inventory/InventoryConfig';
 import AssetAllocation from './pages/allocation/AssetAllocation';
 import Tickets from './pages/tickets/Tickets';
 import Integrations from './pages/integrations/Integrations';
+import IntegrationsDashboard from './pages/integrations/IntegrationsDashboard';
 import GoogleWorkspace from './pages/googleworkspace/GoogleWorkspace';
 import GoogleWorkspaceUser from './pages/googleworkspace/GoogleWorkspaceUser';
 import GoogleWorkspaceDevices from './pages/googleworkspace/GoogleWorkspaceDevices';
@@ -198,6 +199,15 @@ function App() {
             element={
               <RoleRoute roles={['super_admin', 'it_specialist']}>
                 <Integrations />
+              </RoleRoute>
+            }
+          />
+
+          <Route
+            path="/integrations-dashboard"
+            element={
+              <RoleRoute roles={['super_admin', 'it_specialist']}>
+                <IntegrationsDashboard />
               </RoleRoute>
             }
           />

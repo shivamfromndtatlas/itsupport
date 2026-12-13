@@ -22,6 +22,10 @@ class TrellixConnection(models.Model):
     last_test_status = models.CharField(max_length=20, blank=True)
     last_test_message = models.TextField(blank=True)
     last_synced_at = models.DateTimeField(null=True, blank=True)
+    # Enrolled devices as last read from Trellix, for licence seat usage
+    # (see apps/inventory/device_seats.py).
+    device_snapshot = models.JSONField(default=list, blank=True, editable=False)
+    device_snapshot_at = models.DateTimeField(null=True, blank=True, editable=False)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
@@ -284,6 +288,10 @@ class SureMDMConnection(models.Model):
     last_test_status = models.CharField(max_length=20, blank=True)
     last_test_message = models.TextField(blank=True)
     last_synced_at = models.DateTimeField(null=True, blank=True)
+    # Enrolled devices as last read from SureMDM, for licence seat usage
+    # (see apps/inventory/device_seats.py).
+    device_snapshot = models.JSONField(default=list, blank=True, editable=False)
+    device_snapshot_at = models.DateTimeField(null=True, blank=True, editable=False)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
@@ -295,19 +303,30 @@ class SureMDMConnection(models.Model):
 
 
 class ShiftInactivityAlert(models.Model):
-    """An employee's SureMDM device stayed offline during their shift.
+    """An employee was inactive during their shift.
 
-    Opened once the device has been offline for the inactivity threshold
-    (30 minutes by default) inside the employee's shift window; resolved when
-    the device comes back online or the shift ends. At most one alert per
+    Inactive means the SureMDM device stayed offline (reason "offline"), or it
+    was online but its keyboard and mouse went unused (reason "idle", reported
+    by the idle reporter script), for the inactivity threshold (30 minutes by
+    default) inside the employee's shift window. Resolved when the device comes
+    back online or is used again, or the shift ends. At most one alert per
     employee is open at a time.
     """
 
+    REASON_OFFLINE = 'offline'
+    REASON_IDLE = 'idle'
+    REASON_CHOICES = [
+        (REASON_OFFLINE, 'Device offline'),
+        (REASON_IDLE, 'No keyboard or mouse input'),
+    ]
+
     RESOLVED_BACK_ONLINE = 'back_online'
+    RESOLVED_ACTIVITY_RESUMED = 'activity_resumed'
     RESOLVED_SHIFT_ENDED = 'shift_ended'
     RESOLVED_NO_LONGER_TRACKED = 'no_longer_tracked'
     RESOLUTION_CHOICES = [
         (RESOLVED_BACK_ONLINE, 'Device back online'),
+        (RESOLVED_ACTIVITY_RESUMED, 'Keyboard or mouse used again'),
         (RESOLVED_SHIFT_ENDED, 'Shift ended'),
         (RESOLVED_NO_LONGER_TRACKED, 'No longer tracked'),
     ]
@@ -320,6 +339,7 @@ class ShiftInactivityAlert(models.Model):
     shift_start = models.DateTimeField()
     shift_end = models.DateTimeField()
     device_names = models.CharField(max_length=500, blank=True)
+    reason = models.CharField(max_length=20, choices=REASON_CHOICES, default=REASON_OFFLINE)
     inactive_since = models.DateTimeField()
     detected_at = models.DateTimeField(auto_now_add=True)
     resolved_at = models.DateTimeField(null=True, blank=True)
@@ -373,3 +393,95 @@ class SureMDMWallpaper(models.Model):
 
     def __str__(self):
         return self.name
+
+
+class DeviceIdleReport(models.Model):
+    """One keyboard/mouse idle reading sent by a laptop's idle reporter script.
+
+    The script (scripts/suremdm/Install-IdleReporter.ps1, deployed through
+    SureMDM) runs in the signed-in user's session every few minutes and reports
+    how long ago the last keyboard or mouse input was. Each reading proves the
+    device had no input from ``last_input_at`` to ``reported_at``.
+    Serial number and device name are stored lower-cased for matching against
+    SureMDM devices.
+    """
+
+    serial_number = models.CharField(max_length=100, blank=True)
+    device_name = models.CharField(max_length=100, blank=True)
+    windows_user = models.CharField(max_length=150, blank=True)
+    idle_seconds = models.PositiveIntegerField()
+    reported_at = models.DateTimeField()
+    last_input_at = models.DateTimeField()
+
+    class Meta:
+        db_table = 'device_idle_reports'
+        ordering = ['reported_at']
+        indexes = [
+            models.Index(fields=['serial_number', 'reported_at']),
+            models.Index(fields=['device_name', 'reported_at']),
+            models.Index(fields=['reported_at']),
+        ]
+
+    def __str__(self):
+        return f'{self.device_name or self.serial_number}: idle {self.idle_seconds}s at {self.reported_at:%Y-%m-%d %H:%M}'
+
+
+class ShiftActivityDay(models.Model):
+    """One employee's shift activity for one shift day (the IST date the shift starts).
+
+    Recorded once the shift has ended (apps/integrations/shift_reports.py), so
+    weekly to yearly reports do not need SureMDM device logs again. Employee
+    details, core process and shift are snapshots taken when recorded.
+    Minutes are within the shift window.
+    """
+
+    employee = models.ForeignKey(
+        'employees.Employee', on_delete=models.CASCADE, related_name='shift_activity_days'
+    )
+    date = models.DateField()
+    employee_code = models.CharField(max_length=50, blank=True)
+    employee_name = models.CharField(max_length=200)
+    core_process_code = models.CharField(max_length=10, blank=True)
+    core_process_name = models.CharField(max_length=200, blank=True)
+    shift_name = models.CharField(max_length=100)
+    shift_start_ist = models.TimeField()
+    shift_end_ist = models.TimeField()
+    # completed / day_off / no_device / log_unavailable (see shift_activity_report)
+    status = models.CharField(max_length=30)
+    device_names = models.CharField(max_length=500, blank=True)
+    tracked_minutes = models.FloatField(default=0)
+    online_minutes = models.FloatField(default=0)
+    offline_minutes = models.FloatField(default=0)
+    idle_minutes = models.FloatField(default=0)
+    active_minutes = models.FloatField(default=0)
+    idle_tracking = models.BooleanField(default=False)
+    # Stretches of inactivity at or over the threshold (30 minutes by default).
+    inactive_periods = models.PositiveIntegerField(default=0)
+    inactive_minutes = models.FloatField(default=0)
+    longest_inactive_minutes = models.FloatField(default=0)
+    # Outside the shift: the rest of the day's 24-hour frame (the shift plus
+    # half the gap to the neighbouring shifts), or all of it on a non-shift day.
+    # "Active" excludes idle time only on laptops with the idle reporter.
+    outside_online_minutes = models.FloatField(default=0)
+    outside_active_minutes = models.FloatField(default=0)
+    outside_inactive_minutes = models.FloatField(default=0)
+    outside_before_active_minutes = models.FloatField(default=0)
+    outside_after_active_minutes = models.FloatField(default=0)
+    worked_outside = models.BooleanField(default=False)
+    # The day's stretches, for the per-employee report:
+    # {'inactive_periods': [{start, end, minutes, reason}],   # in the shift, 30+ min
+    #  'outside_periods': [{start, end, minutes, part}]}      # active outside it, 15+ min
+    # Times are ISO strings in IST. Empty for days recorded before it existed.
+    details = models.JSONField(default=dict, blank=True)
+    recorded_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = 'shift_activity_days'
+        ordering = ['date', 'employee_name']
+        constraints = [
+            models.UniqueConstraint(fields=['employee', 'date'], name='uniq_shift_activity_day'),
+        ]
+        indexes = [models.Index(fields=['date'])]
+
+    def __str__(self):
+        return f'{self.employee_name} {self.date}: {self.status}'

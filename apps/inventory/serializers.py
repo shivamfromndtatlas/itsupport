@@ -2,6 +2,8 @@ from rest_framework import serializers
 
 from apps.organisations.models import Organisation
 
+from . import mdm_licenses
+from .device_seats import device_usage_for, license_seats
 from .models import (
     Asset,
     AssetAttribute,
@@ -317,10 +319,11 @@ class SoftwareLicenseSerializer(serializers.ModelSerializer):
         ]
         read_only_fields = ['id', 'available_seats', 'created_at', 'updated_at']
 
+    def _seats(self, obj):
+        return license_seats(obj, device_usage_for([obj]))
+
     def get_used_seats(self, obj):
-        if obj.is_unlimited:
-            return obj.allocations.filter(status='active').count()
-        return obj.total_seats - obj.available_seats
+        return self._seats(obj)[0]
 
     def get_organisation_details(self, obj):
         return [
@@ -335,6 +338,10 @@ class SoftwareLicenseSerializer(serializers.ModelSerializer):
 
     def to_representation(self, instance):
         data = super().to_representation(instance)
+        _, available, device_usage = self._seats(instance)
+        data['available_seats'] = available
+        data['device_usage'] = device_usage
+        data['mdm_sync'] = mdm_licenses.sync_summary(instance)
         # Licence keys are secrets: only IT specialists and super admins see them.
         request = self.context.get('request')
         role = getattr(getattr(request, 'user', None), 'role', None)
@@ -353,7 +360,19 @@ class SoftwareLicenseSerializer(serializers.ModelSerializer):
 
         with transaction.atomic():
             locked = SoftwareLicense.objects.select_for_update().get(pk=instance.pk)
+            previous = {field: getattr(locked, field) for field in mdm_licenses.SYNCED_FIELDS}
+            if 'attribute_values' in validated_data:
+                # The MDM sync bookkeeping is not part of the editable attributes.
+                kept = {
+                    key: (locked.attribute_values or {})[key]
+                    for key in (mdm_licenses.SYNC_KEY, mdm_licenses.OVERRIDES_KEY)
+                    if key in (locked.attribute_values or {})
+                }
+                validated_data['attribute_values'] = {**(validated_data['attribute_values'] or {}), **kept}
             instance = super().update(locked, validated_data)
+            if mdm_licenses.mdm_values(instance):
+                mdm_licenses.record_manual_edits(instance, previous, validated_data)
+                instance.save(update_fields=['attribute_values'])
             # Keep available_seats consistent with the active allocations
             # whenever the seat total or the unlimited flag changes.
             if 'total_seats' in validated_data or 'is_unlimited' in validated_data:
