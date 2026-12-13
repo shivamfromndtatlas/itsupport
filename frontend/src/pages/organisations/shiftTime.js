@@ -102,3 +102,26 @@ export function formatMinutes(minutes) {
   if (!h) return `${m}m`;
   return m ? `${h}h ${m}m` : `${h}h`;
 }
+
+// Days of the week shift tracking applies to; values match Python's weekday() (Monday=0).
+export const WEEKDAYS = [
+  { value: 0, label: 'Mon' },
+  { value: 1, label: 'Tue' },
+  { value: 2, label: 'Wed' },
+  { value: 3, label: 'Thu' },
+  { value: 4, label: 'Fri' },
+  { value: 5, label: 'Sat' },
+  { value: 6, label: 'Sun' },
+];
+
+export const DEFAULT_SHIFT_WEEKDAYS = [0, 1, 2, 3, 4];
+
+// "Mon–Fri", "Mon–Sat", "Mon, Wed, Fri", "Every day" or "No days".
+export function describeWeekdays(weekdays) {
+  const days = [...new Set(Array.isArray(weekdays) ? weekdays : DEFAULT_SHIFT_WEEKDAYS)].sort((a, b) => a - b);
+  if (!days.length) return 'No days';
+  if (days.length === 7) return 'Every day';
+  const contiguous = days.every((day, i) => i === 0 || day === days[i - 1] + 1);
+  if (contiguous && days.length > 2) return `${WEEKDAYS[days[0]].label}–${WEEKDAYS[days[days.length - 1]].label}`;
+  return days.map((day) => WEEKDAYS[day].label).join(', ');
+}

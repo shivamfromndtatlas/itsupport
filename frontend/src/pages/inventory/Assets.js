@@ -27,6 +27,7 @@ import {
 import EditIcon from '@mui/icons-material/Edit';
 import DeleteIcon from '@mui/icons-material/Delete';
 import ContentCopyIcon from '@mui/icons-material/ContentCopy';
+import SyncIcon from '@mui/icons-material/Sync';
 import DataTable from '../../components/common/DataTable';
 import ConfirmDialog from '../../components/common/ConfirmDialog';
 import api from '../../api/axios';
@@ -83,7 +84,33 @@ const EMPTY_LICENSE = {
   purchase_date: '',
   expiry_date: '',
   license_type: '',
+  status: 'active',
   notes: '',
+};
+
+const LICENSE_STATUS_CHOICES = [
+  { value: 'active', label: 'Active', color: 'success' },
+  { value: 'expired', label: 'Expired', color: 'error' },
+  { value: 'revoked', label: 'Revoked', color: 'default' },
+];
+
+const LICENSE_TYPE_LABELS = {
+  perpetual: 'Perpetual',
+  subscription: 'Subscription',
+  trial: 'Trial',
+  open_source: 'Open Source',
+};
+
+const formatSyncedAt = (value) => {
+  if (!value) return '';
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? '' : date.toLocaleString();
+};
+
+// Compare a licence form value with the value the MDM reported.
+const sameAsMdm = (field, formValue, mdmValue) => {
+  if (field === 'total_seats') return Number(formValue) === Number(mdmValue);
+  return String(formValue ?? '') === String(mdmValue ?? '');
 };
 
 const getOrganisationLogoUrl = (logo) => {
@@ -124,6 +151,7 @@ function Assets() {
   const [licenseForm, setLicenseForm] = useState(EMPTY_LICENSE);
   const [savingLicense, setSavingLicense] = useState(false);
   const [confirmLicense, setConfirmLicense] = useState({ open: false, row: null });
+  const [syncingMdm, setSyncingMdm] = useState(false);
 
   const [assetTypes, setAssetTypes] = useState([]);
   const [organisations, setOrganisations] = useState([]);
@@ -631,9 +659,59 @@ function Assets() {
       purchase_date: row.purchase_date || '',
       expiry_date: row.expiry_date || '',
       license_type: row.license_type || '',
+      status: row.status || 'active',
       notes: row.notes || '',
     });
     setLicenseDialog(true);
+  };
+
+  const handleSyncMdm = async () => {
+    setSyncingMdm(true);
+    try {
+      const res = await api.post('/inventory/software-licenses/sync-mdm/');
+      const results = (res.data?.results || []).filter((item) => !item.error);
+      const changed = results.reduce((total, item) => total + (item.changed || []).length, 0);
+      const kept = results.reduce((total, item) => total + (item.skipped_overrides || []).length, 0);
+      const created = results.filter((item) => item.created).map((item) => item.software_name);
+      const sources = [...new Set(results.map((item) => item.source))].join(' and ');
+      let message = changed
+        ? `Synced from ${sources}: ${changed} field${changed === 1 ? '' : 's'} updated.`
+        : `Synced from ${sources}: already up to date.`;
+      if (created.length) message += ` Added ${created.join(', ')}: enter its seat count and expiry.`;
+      if (kept) message += ` ${kept} manually edited field${kept === 1 ? '' : 's'} kept.`;
+      const errors = res.data?.errors || [];
+      showSnack(errors.length ? `${message} ${errors.join('; ')}` : message, errors.length ? 'warning' : 'success');
+      fetchLicenses();
+    } catch (err) {
+      showSnack(err.response?.data?.detail || 'Licence sync failed.', 'error');
+    } finally {
+      setSyncingMdm(false);
+    }
+  };
+
+  // Helper text for a field the MDM also reports: where the value comes from,
+  // and a one-click way back to the MDM value after a manual change.
+  const mdmSync = editLicense?.mdm_sync;
+  const mdmHelper = (field, format = (value) => value) => {
+    if (!mdmSync || !(field in (mdmSync.values || {}))) return undefined;
+    const mdmValue = mdmSync.values[field];
+    if (sameAsMdm(field, licenseForm[field], mdmValue)) return `From ${mdmSync.source}`;
+    return (
+      <span>
+        Set manually, not synced. {mdmSync.source} says {format(mdmValue)}.{' '}
+        <Box
+          component="button"
+          type="button"
+          onClick={() => setLicenseForm((form) => ({ ...form, [field]: mdmValue }))}
+          sx={{
+            p: 0, border: 0, background: 'none', cursor: 'pointer',
+            color: 'primary.main', font: 'inherit', textDecoration: 'underline',
+          }}
+        >
+          Use {mdmSync.source} value
+        </Box>
+      </span>
+    );
   };
 
   const buildLicensePayload = () => {
@@ -795,7 +873,38 @@ function Assets() {
   ], [openEditAsset, organisationById]);
 
   const licenseColumns = [
-    { field: 'software_name', headerName: 'Software Name', flex: 1, minWidth: 150 },
+    {
+      field: 'software_name',
+      headerName: 'Software Name',
+      flex: 1,
+      minWidth: 170,
+      renderCell: ({ row, value }) => (
+        <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, minWidth: 0 }}>
+          <Box component="span" sx={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>{value}</Box>
+          {row.mdm_sync && (
+            <Tooltip
+              title={
+                (row.mdm_sync.licence_api
+                  ? `Seats, dates, type and status synced from ${row.mdm_sync.source}`
+                  : `Seat usage read from ${row.mdm_sync.source} devices. ${row.mdm_sync.source} does not report seats or expiry, so those are entered here`)
+                + (row.mdm_sync.synced_at ? ` (last sync ${formatSyncedAt(row.mdm_sync.synced_at)})` : '')
+                + (row.mdm_sync.overrides?.length
+                  ? `. Edited manually (not synced): ${row.mdm_sync.overrides.join(', ').replace(/_/g, ' ')}.`
+                  : '.')
+              }
+            >
+              <Chip
+                icon={<SyncIcon />}
+                label={row.mdm_sync.overrides?.length ? `${row.mdm_sync.source} · edited` : row.mdm_sync.source}
+                size="small"
+                color="info"
+                variant="outlined"
+              />
+            </Tooltip>
+          )}
+        </Box>
+      ),
+    },
     {
       field: 'organisation_details',
       headerName: 'Organisations',
@@ -829,23 +938,62 @@ function Assets() {
       headerName: 'Total Seats',
       width: 120,
       type: 'number',
-      renderCell: ({ row, value }) => (row.is_unlimited ? 'Unlimited' : value),
+      renderCell: ({ row, value }) => {
+        if (row.is_unlimited) return 'Unlimited';
+        if (!value) {
+          return (
+            <Tooltip title="Seat count not entered yet. Edit the licence to add the purchased seat count.">
+              <Typography variant="body2" color="warning.main" fontWeight={600}>Not set</Typography>
+            </Tooltip>
+          );
+        }
+        return value;
+      },
+    },
+    {
+      field: 'used_seats',
+      headerName: 'In Use',
+      width: 130,
+      type: 'number',
+      renderCell: ({ row, value }) => {
+        const usage = row.device_usage;
+        if (!usage) return value ?? '--';
+        const details = [
+          `${usage.issued} issued to employees`,
+          `${usage.not_issued} not issued (in stock, repair or retired)`,
+          `${usage.not_in_register} not in the asset register`,
+          usage.duplicate ? `${usage.duplicate} duplicate enrolments` : null,
+          usage.no_agent ? `${usage.no_agent} listed without an agent (not counted)` : null,
+        ].filter(Boolean).join(' · ');
+        return (
+          <Tooltip title={`${value} devices running the ${usage.source} agent: ${details}`}>
+            <Box sx={{ lineHeight: 1.2, textAlign: 'right' }}>
+              <Typography variant="body2">{value}</Typography>
+              <Typography variant="caption" color="text.secondary">{usage.issued} issued</Typography>
+            </Box>
+          </Tooltip>
+        );
+      },
     },
     {
       field: 'available_seats',
       headerName: 'Available',
       width: 110,
       type: 'number',
-      renderCell: ({ row, value }) => (row.is_unlimited ? 'Unlimited' : value),
+      renderCell: ({ row, value }) => {
+        if (row.is_unlimited) return 'Unlimited';
+        return row.total_seats ? value : '--';
+      },
     },
     { field: 'expiry_date', headerName: 'Expiry', width: 120 },
     {
-      field: 'is_active',
+      field: 'status',
       headerName: 'Status',
       width: 110,
-      renderCell: ({ value }) => (
-        <Chip label={value ? 'Active' : 'Inactive'} color={value ? 'success' : 'default'} size="small" />
-      ),
+      renderCell: ({ value }) => {
+        const choice = LICENSE_STATUS_CHOICES.find((item) => item.value === value);
+        return <Chip label={choice?.label || value || '--'} color={choice?.color || 'default'} size="small" />;
+      },
     },
     {
       field: 'actions',
@@ -995,6 +1143,7 @@ function Assets() {
               refreshLabel="Refresh"
               searchable
               toolbar={
+                <>
                 <TextField
                   select
                   size="small"
@@ -1010,6 +1159,20 @@ function Assets() {
                     </MenuItem>
                   ))}
                 </TextField>
+                <Tooltip title="Read licence details and seat usage from SureMDM and Trellix. Fields you edited by hand are kept.">
+                  <span>
+                    <Button
+                      variant="outlined"
+                      startIcon={<SyncIcon />}
+                      onClick={handleSyncMdm}
+                      disabled={syncingMdm}
+                      sx={{ height: 40 }}
+                    >
+                      {syncingMdm ? 'Syncing...' : 'Sync licences'}
+                    </Button>
+                  </span>
+                </Tooltip>
+                </>
               }
             />
           </TabPanel>
@@ -1196,6 +1359,21 @@ function Assets() {
       <Dialog open={licenseDialog} onClose={() => setLicenseDialog(false)} maxWidth="sm" fullWidth fullScreen={fullScreen}>
         <DialogTitle>{editLicense ? 'Edit License' : 'Add License'}</DialogTitle>
         <DialogContent sx={{ pt: '12px !important' }}>
+          {mdmSync && mdmSync.licence_api && (
+            <Alert severity="info" sx={{ mb: 2 }}>
+              Seats, dates, licence type and status are synced from {mdmSync.source}
+              {mdmSync.synced_at ? ` (last read ${formatSyncedAt(mdmSync.synced_at)})` : ''}.
+              Change any of them here and your value is kept: the sync stops updating that field.
+            </Alert>
+          )}
+          {mdmSync && !mdmSync.licence_api && (
+            <Alert severity="info" sx={{ mb: 2 }}>
+              Seats in use and who holds each device are read from {mdmSync.source}
+              {mdmSync.synced_at ? ` (last read ${formatSyncedAt(mdmSync.synced_at)})` : ''}.
+              {' '}{mdmSync.source}&apos;s API does not report the licence itself, so enter the purchased seat count,
+              expiry and type here.
+            </Alert>
+          )}
           <Grid container spacing={2}>
             <Grid item xs={12} sm={6}>
               <TextField
@@ -1267,7 +1445,7 @@ function Assets() {
                 value={licenseForm.total_seats}
                 onChange={(e) => setLicenseForm({ ...licenseForm, total_seats: e.target.value })}
                 disabled={licenseForm.is_unlimited}
-                helperText={licenseForm.is_unlimited ? 'Not needed for unlimited licenses.' : ''}
+                helperText={licenseForm.is_unlimited ? 'Not needed for unlimited licenses.' : mdmHelper('total_seats')}
               />
             </Grid>
             <Grid item xs={12} sm={6}>
@@ -1286,6 +1464,7 @@ function Assets() {
                 value={licenseForm.purchase_date}
                 onChange={(e) => setLicenseForm({ ...licenseForm, purchase_date: e.target.value })}
                 InputLabelProps={{ shrink: true }}
+                helperText={mdmHelper('purchase_date')}
               />
             </Grid>
             <Grid item xs={12} sm={6}>
@@ -1296,6 +1475,7 @@ function Assets() {
                 value={licenseForm.expiry_date}
                 onChange={(e) => setLicenseForm({ ...licenseForm, expiry_date: e.target.value })}
                 InputLabelProps={{ shrink: true }}
+                helperText={mdmHelper('expiry_date')}
               />
             </Grid>
             <Grid item xs={12} sm={6}>
@@ -1305,10 +1485,27 @@ function Assets() {
                 fullWidth
                 value={licenseForm.license_type}
                 onChange={(e) => setLicenseForm({ ...licenseForm, license_type: e.target.value })}
+                helperText={mdmHelper('license_type', (value) => LICENSE_TYPE_LABELS[value] || value)}
               >
                 {licenseTypeChoices.map((t) => (
                   <MenuItem key={t.value} value={t.value}>
                     {t.label}
+                  </MenuItem>
+                ))}
+              </TextField>
+            </Grid>
+            <Grid item xs={12} sm={6}>
+              <TextField
+                select
+                label="Status"
+                fullWidth
+                value={licenseForm.status}
+                onChange={(e) => setLicenseForm({ ...licenseForm, status: e.target.value })}
+                helperText={mdmHelper('status', (value) => LICENSE_STATUS_CHOICES.find((c) => c.value === value)?.label || value)}
+              >
+                {LICENSE_STATUS_CHOICES.map((choice) => (
+                  <MenuItem key={choice.value} value={choice.value}>
+                    {choice.label}
                   </MenuItem>
                 ))}
               </TextField>

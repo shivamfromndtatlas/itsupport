@@ -24,6 +24,7 @@ import InventoryIcon from '@mui/icons-material/Inventory2';
 import KeyIcon from '@mui/icons-material/VpnKey';
 import PieChartIcon from '@mui/icons-material/PieChartOutlined';
 import AllInclusiveIcon from '@mui/icons-material/AllInclusive';
+import SyncIcon from '@mui/icons-material/Sync';
 import {
   BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip,
   ResponsiveContainer, PieChart, Pie, Cell, Legend, LabelList,
@@ -57,6 +58,71 @@ const STAT_COLORS = {
   warning:  { bg: 'rgba(245,158,11,0.08)', icon: '#F59E0B' },
   default:  { bg: 'rgba(100,116,139,0.08)', icon: '#64748B' },
 };
+
+// Who holds the devices using SureMDM / Trellix seats. Amber marks seats worth reviewing.
+const DEVICE_USAGE_SEGMENTS = [
+  { key: 'issued', label: 'Issued', color: '#4F46E5', hint: 'Enrolled devices issued to an employee' },
+  { key: 'not_issued', label: 'Not issued', color: '#F59E0B', hint: 'Enrolled devices in the asset register that are in stock, under repair or retired' },
+  { key: 'not_in_register', label: 'Not in asset register', color: '#94A3B8', hint: 'Enrolled, but no asset in the portal has this tag or serial number' },
+  { key: 'duplicate', label: 'Duplicate enrolment', color: '#EF4444', hint: 'Extra enrolments of a device already counted, each using a seat' },
+];
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+// Expiry line for a licence: red once expired, amber within 30 days.
+function LicenseExpiry({ date }) {
+  if (!date) return null;
+  const expiry = new Date(`${date}T00:00:00`);
+  const days = Math.ceil((expiry - new Date(new Date().toDateString())) / DAY_MS);
+  let color = 'text.secondary';
+  let text = `Expires ${expiry.toLocaleDateString()}`;
+  if (days < 0) {
+    color = 'error.main';
+    text = `Expired ${expiry.toLocaleDateString()}`;
+  } else if (days <= 30) {
+    color = 'warning.main';
+    text = `Expires ${expiry.toLocaleDateString()} (${days === 0 ? 'today' : `in ${days} day${days === 1 ? '' : 's'}`})`;
+  }
+  return <Typography variant="caption" sx={{ color, fontWeight: days <= 30 ? 600 : 400 }}>{text}</Typography>;
+}
+
+// Where a licence's figures come from: the vendor console, or entered by hand.
+function LicenseSourceChip({ sync }) {
+  if (!sync) return null;
+  const title = sync.licence_api
+    ? `Seats, dates and status synced from ${sync.source}`
+      + (sync.overrides?.length ? `; edited by hand: ${sync.overrides.join(', ').replace(/_/g, ' ')}` : '')
+    : `Seat usage from ${sync.source} devices; seat count and expiry entered by hand (${sync.source} does not report them)`;
+  return (
+    <MuiTooltip title={title}>
+      <Chip icon={<SyncIcon sx={{ fontSize: 14 }} />} label={sync.source} size="small" color="info" variant="outlined" sx={{ height: 20, fontSize: 11 }} />
+    </MuiTooltip>
+  );
+}
+
+function DeviceUsageBreakdown({ usage }) {
+  return (
+    <Box sx={{ mb: 1 }}>
+      <Stack direction="row" spacing={2} useFlexGap sx={{ flexWrap: 'wrap' }}>
+        {DEVICE_USAGE_SEGMENTS.filter(({ key }) => usage[key] > 0).map(({ key, label, color, hint }) => (
+          <MuiTooltip title={hint} key={key}>
+            <Stack direction="row" spacing={0.75} sx={{ alignItems: 'center' }}>
+              <Box sx={{ width: 8, height: 8, borderRadius: '50%', bgcolor: color }} />
+              <Typography variant="caption" color="text.secondary">
+                {label} <Box component="span" sx={{ fontWeight: 700, color: 'text.primary' }}>{usage[key]}</Box>
+              </Typography>
+            </Stack>
+          </MuiTooltip>
+        ))}
+      </Stack>
+      <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 0.25 }}>
+        {usage.used} devices enrolled in {usage.source}
+        {usage.no_agent > 0 && ` · ${usage.no_agent} more listed without an agent, not counted`}
+        {' · '}updated {new Date(usage.synced_at).toLocaleString()}
+      </Typography>
+    </Box>
+  );
+}
 
 function StatCard({ title, value, icon, color, loading, subtitle }) {
   const colors = STAT_COLORS[color] || STAT_COLORS.primary;
@@ -416,12 +482,20 @@ function InventoryDashboard() {
                       const barColor = pct > 90 ? 'error.main' : pct > 70 ? 'warning.main' : 'primary.main';
                       return (
                         <Box key={lic.id} sx={{ p: 1.5, border: '1px solid', borderColor: 'divider', borderRadius: 2 }}>
-                          <Stack direction="row" alignItems="center" justifyContent="space-between" spacing={1} sx={{ mb: lic.organisations.length ? 0.75 : 0 }}>
-                            <Typography variant="body2" fontWeight={600} noWrap sx={{ minWidth: 0 }}>
-                              {lic.software_name}
-                            </Typography>
+                          <Stack direction="row" alignItems="center" justifyContent="space-between" spacing={1} sx={{ mb: lic.organisations.length || lic.device_usage || lic.expiry_date ? 0.75 : 0 }}>
+                            <Stack direction="row" alignItems="center" spacing={1} sx={{ minWidth: 0 }}>
+                              <Typography variant="body2" fontWeight={600} noWrap sx={{ minWidth: 0 }}>
+                                {lic.software_name}
+                              </Typography>
+                              <LicenseSourceChip sync={lic.sync} />
+                              <LicenseExpiry date={lic.expiry_date} />
+                            </Stack>
                             {lic.is_unlimited ? (
                               <Chip icon={<AllInclusiveIcon sx={{ fontSize: 16 }} />} label="Unlimited" size="small" color="success" variant="outlined" />
+                            ) : !lic.total_seats ? (
+                              <MuiTooltip title="Enter the purchased seat count under Software Licenses to track utilisation.">
+                                <Chip label={`${lic.used_seats} in use · seat count not set`} size="small" color="warning" variant="outlined" />
+                              </MuiTooltip>
                             ) : (
                               <Stack direction="row" spacing={1} alignItems="center" sx={{ minWidth: 160, flex: 1, maxWidth: 220 }}>
                                 <LinearProgress
@@ -437,6 +511,7 @@ function InventoryDashboard() {
                               </Stack>
                             )}
                           </Stack>
+                          {lic.device_usage && <DeviceUsageBreakdown usage={lic.device_usage} />}
                           {lic.organisations.length > 0 && (
                             <Stack direction="row" spacing={0.5} flexWrap="wrap" useFlexGap>
                               {lic.organisations.map((name) => (

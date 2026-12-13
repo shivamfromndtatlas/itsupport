@@ -4,6 +4,7 @@ from django.utils import timezone
 
 from apps.integrations.suremdm import SureMDMError
 from apps.integrations.views import get_client, get_connection, normalize_devices_with_groups
+from apps.inventory.device_seats import store_device_snapshot, suremdm_snapshot
 from apps.inventory.models import InstalledApplication, InstalledAppReportImport
 from apps.inventory.views import (
     AUTO_SYNC_FILE_NAME_PREFIX,
@@ -33,6 +34,8 @@ class Command(BaseCommand):
         except SureMDMError as exc:
             self.stderr.write(self.style.ERROR(f'Could not reach SureMDM: {exc}'))
             return
+        if devices:
+            store_device_snapshot(connection, suremdm_snapshot(devices))
 
         app_rows = []
         refreshed = 0

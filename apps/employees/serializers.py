@@ -129,6 +129,10 @@ class EmployeeSerializer(EmployeeIdDisplayMixin, serializers.ModelSerializer):
         queryset=Shift.objects.all(), required=False, allow_null=True
     )
     shift_detail = ShiftReferenceSerializer(source='shift', read_only=True)
+    # Days of the week the shift is tracked on, Monday=0 ... Sunday=6.
+    shift_weekdays = serializers.ListField(
+        child=serializers.IntegerField(min_value=0, max_value=6), required=False
+    )
     # Declared explicitly so "NA" is accepted for any number of employees; real
     # IDs are still checked for uniqueness in validate_employee_id().
     employee_id = EmployeeIdField()
@@ -152,6 +156,7 @@ class EmployeeSerializer(EmployeeIdDisplayMixin, serializers.ModelSerializer):
             'organisation_details',
             'shift',
             'shift_detail',
+            'shift_weekdays',
             'status',
             'date_of_joining',
             'date_of_separation',
@@ -179,6 +184,9 @@ class EmployeeSerializer(EmployeeIdDisplayMixin, serializers.ModelSerializer):
         if queryset.exists():
             raise serializers.ValidationError('An employee with this employee ID already exists.')
         return value
+
+    def validate_shift_weekdays(self, value):
+        return sorted(set(value))
 
     def validate_official_email(self, value):
         queryset = Employee.objects.filter(official_email__iexact=value)

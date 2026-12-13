@@ -195,3 +195,10 @@ SUREMDM_GEOCODE_BUDGET = int(os.environ.get('SUREMDM_GEOCODE_BUDGET', '12'))
 # request; VENDOR_SUPPORT_TIMEOUT is the per-request timeout in seconds.
 VENDOR_SUPPORT_SCRAPE = os.environ.get('VENDOR_SUPPORT_SCRAPE', 'true').lower() != 'false'
 VENDOR_SUPPORT_TIMEOUT = int(os.environ.get('VENDOR_SUPPORT_TIMEOUT', '15'))
+
+# Keyboard/mouse idle tracking: laptops running scripts/suremdm/Install-IdleReporter.ps1
+# post their idle time to /api/integrations/device-activity/ with this shared
+# token in the X-Device-Token header. Empty = the endpoint refuses all reports.
+DEVICE_ACTIVITY_TOKEN = os.environ.get('DEVICE_ACTIVITY_TOKEN', '').strip()
+# Idle reports older than this are deleted by the inactivity check.
+DEVICE_IDLE_RETENTION_DAYS = int(os.environ.get('DEVICE_IDLE_RETENTION_DAYS', '45'))

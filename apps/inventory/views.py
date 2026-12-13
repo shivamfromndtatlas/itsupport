@@ -5,7 +5,7 @@ from xml.etree import ElementTree
 from urllib.parse import quote
 
 from django.db import models, transaction
-from django.db.models import Count, Sum
+from django.db.models import Count
 from django.http import HttpResponse
 from rest_framework import viewsets
 from rest_framework import status as drf_status
@@ -16,6 +16,8 @@ from rest_framework.response import Response
 
 from apps.users.permissions import IsITOrHROrSuperAdmin, IsITSpecialistOrSuperAdmin
 
+from .device_seats import device_usage_for, license_seats, refresh_device_snapshots, seat_totals
+from .mdm_licenses import sync_mdm_licenses, sync_summary
 from .models import (
     Asset,
     AssetAttribute,
@@ -911,29 +913,28 @@ class AssetViewSet(viewsets.ModelViewSet):
             licenses_qs = licenses_qs.filter(organisations__id=organisation_id).distinct()
         # Unlimited licences have no seat cap, so they're excluded from the
         # seat-count totals below and reported as a separate count instead.
-        limited_licenses_qs = licenses_qs.filter(is_unlimited=False)
-        total_seats = limited_licenses_qs.aggregate(total=Sum('total_seats'))['total'] or 0
-        available_seats = limited_licenses_qs.aggregate(avail=Sum('available_seats'))['avail'] or 0
-        used_seats = total_seats - available_seats
-        unlimited_licenses = licenses_qs.filter(is_unlimited=True).count()
+        sync_mdm_licenses()
+        refresh_device_snapshots()
+        licenses = list(licenses_qs.prefetch_related('organisations').order_by('software_name'))
+        usage_by_source = device_usage_for(licenses)
+        totals = seat_totals(licenses, usage_by_source)
 
-        license_usage = [
-            {
+        license_usage = []
+        for license_obj in licenses:
+            used, available, device_usage = license_seats(license_obj, usage_by_source)
+            license_usage.append({
                 'id': license_obj.id,
                 'software_name': license_obj.software_name,
                 'is_unlimited': license_obj.is_unlimited,
                 'total_seats': license_obj.total_seats,
-                'available_seats': license_obj.available_seats,
-                'used_seats': (
-                    license_obj.allocations.filter(status='active').count()
-                    if license_obj.is_unlimited
-                    else license_obj.total_seats - license_obj.available_seats
-                ),
+                'available_seats': available,
+                'used_seats': used,
+                'device_usage': device_usage,
                 'status': license_obj.status,
+                'expiry_date': license_obj.expiry_date,
+                'sync': sync_summary(license_obj),
                 'organisations': [org.name for org in license_obj.organisations.all()],
-            }
-            for license_obj in licenses_qs.prefetch_related('organisations', 'allocations').order_by('software_name')
-        ]
+            })
 
         return Response(
             {
@@ -943,11 +944,9 @@ class AssetViewSet(viewsets.ModelViewSet):
                 'top_5_asset_types': top_5_types,
                 'assets_by_organisation': assets_by_organisation_list,
                 'software_licenses': {
-                    'total_licenses': licenses_qs.count(),
-                    'total_seats': total_seats,
-                    'used_seats': used_seats,
-                    'available_seats': available_seats,
-                    'unlimited_licenses': unlimited_licenses,
+                    'total_licenses': len(licenses),
+                    **totals,
+                    'unlimited_licenses': sum(1 for item in licenses if item.is_unlimited),
                 },
                 'license_usage': license_usage,
             }
@@ -1226,7 +1225,30 @@ class SoftwareLicenseViewSet(viewsets.ModelViewSet):
             queryset = queryset.filter(organisations__id=organisation_id).distinct()
         return queryset
 
+    def list(self, request, *args, **kwargs):
+        refresh_device_snapshots()
+        sync_mdm_licenses()
+        return super().list(request, *args, **kwargs)
+
+    @action(detail=False, methods=['post'], url_path='sync-mdm')
+    def sync_mdm(self, request):
+        """
+        Sync the SureMDM and Trellix licences now (manual overrides are kept),
+        creating the record for a connected source that has none.
+        """
+        results = sync_mdm_licenses(force=True)
+        errors = [item['error'] for item in results if item.get('error')]
+        synced = [item for item in results if not item.get('error')]
+        if not results:
+            return Response(
+                {'detail': 'No SureMDM or Trellix connection is set up. Connect one under Integrations first.'},
+                status=drf_status.HTTP_400_BAD_REQUEST,
+            )
+        if errors and not synced:
+            return Response({'detail': '; '.join(errors), 'results': results}, status=drf_status.HTTP_502_BAD_GATEWAY)
+        return Response({'results': results, 'errors': errors})
+
     def get_permissions(self):
-        if self.action in ('create', 'update', 'partial_update', 'destroy'):
+        if self.action in ('create', 'update', 'partial_update', 'destroy', 'sync_mdm'):
             return [IsITSpecialistOrSuperAdmin()]
         return [IsITOrHROrSuperAdmin()]

@@ -24,6 +24,16 @@ def normalize_employee_id(value):
     return value
 
 
+# Days of the week shift tracking applies to (Monday=0 ... Sunday=6).
+WEEKDAY_NAMES = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']
+DEFAULT_SHIFT_WEEKDAYS = [0, 1, 2, 3, 4]
+
+
+def default_shift_weekdays():
+    """Mon-Fri: weekends are not tracked unless chosen per employee."""
+    return list(DEFAULT_SHIFT_WEEKDAYS)
+
+
 class Employee(models.Model):
     STATUS_CHOICES = [
         ('active', 'Active'),
@@ -62,6 +72,9 @@ class Employee(models.Model):
     shift = models.ForeignKey(
         'organisations.Shift', null=True, blank=True, on_delete=models.SET_NULL, related_name='employees'
     )
+    # Weekdays (Monday=0) on which the shift applies; a shift occurrence is
+    # tracked when the IST day it starts on is in this list.
+    shift_weekdays = models.JSONField(default=default_shift_weekdays, blank=True)
     status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='active')
     date_of_joining = models.DateField(null=True, blank=True)
     date_of_separation = models.DateField(null=True, blank=True)

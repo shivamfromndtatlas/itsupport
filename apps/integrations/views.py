@@ -2254,3 +2254,15 @@ class TrellixViewSet(ViewSet):
             connection.save(update_fields=['last_synced_at', 'updated_at'])
 
         return Response({'created': created, 'updated': updated, 'total': created + updated})
+
+
+class IntegrationsOverviewView(APIView):
+    """GET: usage summary of every connected app for the Integrations dashboard (?refresh=1 skips the cache)."""
+
+    permission_classes = [IsITSpecialistOrSuperAdmin]
+
+    def get(self, request):
+        from .overview import build_overview
+
+        refresh = request.query_params.get('refresh') in ('1', 'true', 'yes')
+        return Response(build_overview(refresh=refresh))
