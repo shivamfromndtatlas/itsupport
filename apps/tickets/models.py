@@ -30,6 +30,16 @@ class Ticket(models.Model):
         'employees.Employee', on_delete=models.SET_NULL, null=True, blank=True, related_name='tickets'
     )
     resolved_at = models.DateTimeField(null=True, blank=True)
+    # Filled in by apps.tickets.email_import for tickets that live in IntelleTime.
+    source = models.CharField(max_length=20, blank=True, default='', editable=False)
+    source_status = models.CharField(max_length=50, blank=True, default='', editable=False)
+    source_category = models.CharField(max_length=100, blank=True, default='', editable=False)
+    requester_name = models.CharField(max_length=200, blank=True, default='', editable=False)
+    due_at = models.DateTimeField(null=True, blank=True, editable=False)
+    sla_breached = models.BooleanField(default=False, editable=False)
+    resolution_note = models.TextField(blank=True, default='', editable=False)
+    last_email_at = models.DateTimeField(null=True, blank=True, editable=False)
+    email_history = models.JSONField(default=list, blank=True, editable=False)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 

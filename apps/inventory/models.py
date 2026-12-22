@@ -269,6 +269,14 @@ class AssetSupportInfo(models.Model):
     fetch_status = models.CharField(max_length=20, choices=FETCH_STATUS_CHOICES, default='pending')
     fetch_error = models.TextField(blank=True)
     fetched_at = models.DateTimeField(null=True, blank=True)
+    # Typed in on the Warranty Look-up page when the vendor lookup fails or the
+    # device isn't Dell/Lenovo. When set, these win over the fetched warranty.
+    manual_plan = models.CharField(max_length=255, blank=True)
+    manual_end_date = models.DateField(null=True, blank=True)
+    manual_updated_by = models.ForeignKey(
+        'users.User', on_delete=models.SET_NULL, null=True, blank=True, related_name='+'
+    )
+    manual_updated_at = models.DateTimeField(null=True, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 

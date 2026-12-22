@@ -9,7 +9,7 @@ these lookups fail often. When that happens we record the failure on
 shows "couldn't reach the vendor" and the user can retry later. The value here is
 the normalized cache shape; it fills in whenever a request does get through.
 
-Only laptops and monitors are looked up (``asset_supports_vendor_lookup``).
+Only laptops and monitors/screens are looked up (``asset_supports_vendor_lookup``).
 """
 import json
 import re
@@ -30,7 +30,10 @@ BROWSER_HEADERS = {
     'Accept-Language': 'en-US,en;q=0.9',
 }
 
-SUPPORTED_ASSET_TYPE_KEYWORDS = ('laptop', 'notebook', 'monitor', 'display')
+SUPPORTED_ASSET_TYPE_KEYWORDS = ('laptop', 'notebook', 'monitor', 'display', 'screen')
+# Accessories named after the device they hold (e.g. "Monitor Arm") carry no
+# manufacturer warranty of their own.
+UNSUPPORTED_ASSET_TYPE_KEYWORDS = ('arm', 'stand', 'mount', 'bracket', 'cable', 'adapter')
 
 DELL_HINTS = ('dell', 'latitude', 'optiplex', 'precision', 'inspiron', 'vostro', 'xps', 'wyse', 'alienware')
 LENOVO_HINTS = ('lenovo', 'thinkpad', 'thinkcentre', 'thinkbook', 'ideapad', 'ideacentre', 'yoga', 'legion')
@@ -160,8 +163,11 @@ def _extract_enclosing_object(text, needle):
 # ---------------------------------------------------------------------------
 
 def asset_supports_vendor_lookup(asset):
-    name = _normalize(getattr(asset.asset_type, 'name', ''))
-    return any(_normalize(keyword) in name for keyword in SUPPORTED_ASSET_TYPE_KEYWORDS)
+    words = re.findall(r'[a-z0-9]+', str(getattr(asset.asset_type, 'name', '') or '').lower())
+    if any(word in UNSUPPORTED_ASSET_TYPE_KEYWORDS for word in words):
+        return False
+    name = ''.join(words)
+    return any(keyword in name for keyword in SUPPORTED_ASSET_TYPE_KEYWORDS)
 
 
 def detect_manufacturer(asset, device=None):
@@ -172,10 +178,9 @@ def detect_manufacturer(asset, device=None):
             asset.vendor,
             device.get('manufacturer'),
             device.get('model'),
-            (asset.attribute_values or {}).get('Brand'),
-            (asset.attribute_values or {}).get('brand'),
-            (asset.attribute_values or {}).get('Manufacturer'),
-            (asset.attribute_values or {}).get('model'),
+            # Attribute values are keyed by attribute id ("2": "Dell" for Brand),
+            # so look at all of them rather than at named keys.
+            *(asset.attribute_values or {}).values(),
             asset.notes,
         )
     )
@@ -520,6 +525,21 @@ def _fetcher_for(manufacturer):
     return None
 
 
+def record_lookup_failure(info, message):
+    """
+    Record a failed lookup. A warranty found by an earlier lookup is kept (and
+    still shown): vendors block requests often, and losing a known warranty
+    because one refresh was refused helps nobody.
+    """
+    info.fetched_at = timezone.now()
+    if info.fetch_status == 'success' and (info.warranty or {}).get('end_date'):
+        info.fetch_error = f'Latest refresh failed, showing the earlier result: {message}'
+    else:
+        info.fetch_status = 'error'
+        info.fetch_error = message
+    info.save()
+
+
 def refresh_asset_support_info(asset, device=None, force=True):
     """
     Fetch (or re-fetch) manufacturer support data for ``asset`` and upsert the
@@ -566,10 +586,7 @@ def refresh_asset_support_info(asset, device=None, force=True):
     try:
         result = _fetcher_for(manufacturer)(service_tag)
     except VendorSupportError as exc:
-        info.fetch_status = 'error'
-        info.fetch_error = str(exc)
-        info.fetched_at = timezone.now()
-        info.save()
+        record_lookup_failure(info, str(exc))
         return info
 
     info.product_name = result.get('product_name', '')

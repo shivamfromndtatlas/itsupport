@@ -19,6 +19,7 @@ import InventoryDashboard from './pages/inventory/InventoryDashboard';
 import Assets from './pages/inventory/Assets';
 import AssetDeviceDashboard from './pages/inventory/AssetDeviceDashboard';
 import InventoryConfig from './pages/inventory/InventoryConfig';
+import WarrantyLookup from './pages/inventory/WarrantyLookup';
 import AssetAllocation from './pages/allocation/AssetAllocation';
 import Tickets from './pages/tickets/Tickets';
 import Integrations from './pages/integrations/Integrations';
@@ -29,6 +30,7 @@ import GoogleWorkspaceDevices from './pages/googleworkspace/GoogleWorkspaceDevic
 import GoogleWorkspaceDriveSharing from './pages/googleworkspace/GoogleWorkspaceDriveSharing';
 import Organisations from './pages/organisations/Organisations';
 import ActivityLogs from './pages/activity/ActivityLogs';
+import ChatAnswers from './pages/assistant/ChatAnswers';
 import ShiftActivity from './pages/shiftactivity/ShiftActivity';
 
 function App() {
@@ -134,6 +136,16 @@ function App() {
             }
           />
 
+          {/* Warranty look-up */}
+          <Route
+            path="/inventory/warranty"
+            element={
+              <RoleRoute roles={['super_admin', 'it_specialist']}>
+                <WarrantyLookup />
+              </RoleRoute>
+            }
+          />
+
           {/* Inventory Config */}
           <Route
             path="/inventory/config"
@@ -170,6 +182,16 @@ function App() {
             element={
               <RoleRoute roles={['super_admin']}>
                 <Organisations />
+              </RoleRoute>
+            }
+          />
+
+          {/* Questions and answers for the portal assistant - super_admin only */}
+          <Route
+            path="/chat-answers"
+            element={
+              <RoleRoute roles={['super_admin']}>
+                <ChatAnswers />
               </RoleRoute>
             }
           />

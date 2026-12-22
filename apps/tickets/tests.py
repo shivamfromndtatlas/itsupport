@@ -84,3 +84,12 @@ class TicketTests(TestCase):
 
         self.assertEqual(response.status_code, 409)
         self.assertEqual(Ticket.objects.filter(raised_by=self.employee).count(), 1)
+
+    def test_only_staff_can_assign_resolve_or_close(self):
+        ticket_id = self.raise_ticket().data['id']
+        for action in ('assign', 'resolve', 'close'):
+            url = f'/api/tickets/{ticket_id}/{action}/'
+            payload = {'assigned_to': self.it.id}
+            with self.subTest(action=action):
+                self.assertEqual(self.emp_client.post(url, payload, format='json').status_code, 403)
+                self.assertEqual(self.it_client.post(url, payload, format='json').status_code, 200)

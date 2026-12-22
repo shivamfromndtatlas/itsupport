@@ -261,53 +261,44 @@ def _synthesia(refresh=False):
 
 
 def _warranty(refresh=False):
-    """Dell / Lenovo warranty lookups already stored against assets (no API call)."""
-    from apps.inventory.models import AssetSupportInfo
+    """Warranty of every device in the register, from stored lookups (no API call)."""
+    from apps.inventory.warranty import warranty_rows
 
     from .models import DellSupportConnection
 
     connection = DellSupportConnection.objects.order_by('-updated_at').first()
-    records = list(AssetSupportInfo.objects.select_related('asset'))
-    today = timezone.localdate()
-    status_counts = Counter()
-    expiring = []
+    rows = warranty_rows()
+    labels = {
+        'active': 'Active', 'expiring': 'Expiring in 90 days', 'expired': 'Expired', 'unknown': 'Unknown',
+    }
+    status_counts = Counter(labels[row['warranty_state']] for row in rows)
     end_by_quarter = Counter()
-    for record in records:
-        if record.fetch_status != 'success':
-            status_counts['Lookup failed' if record.fetch_status == 'error' else 'Not looked up'] += 1
+    expiring = []
+    for row in rows:
+        if not row['warranty_end_date'] or row['days_left'] < 0:
             continue
-        end_text = (record.warranty or {}).get('end_date')
-        try:
-            end = date.fromisoformat(str(end_text)[:10]) if end_text else None
-        except ValueError:
-            end = None
-        if end is None:
-            status_counts['Unknown'] += 1
-        elif end < today:
-            status_counts['Expired'] += 1
-        elif end <= today + timedelta(days=90):
-            status_counts['Expiring in 90 days'] += 1
+        end = date.fromisoformat(row['warranty_end_date'])
+        end_by_quarter[f'{end.year} Q{(end.month - 1) // 3 + 1}'] += 1
+        if row['warranty_state'] == 'expiring':
             expiring.append({
-                'asset_id': record.asset.asset_id, 'asset_pk': record.asset_id,
-                'product': record.product_name, 'end_date': end, 'days_left': (end - today).days,
+                'asset_id': row['asset_id'], 'asset_pk': row['id'],
+                'product': row['model'], 'end_date': end, 'days_left': row['days_left'],
             })
-        else:
-            status_counts['Active'] += 1
-        if end and end >= today:
-            end_by_quarter[f'{end.year} Q{(end.month - 1) // 3 + 1}'] += 1
 
-    order = ['Active', 'Expiring in 90 days', 'Expired', 'Unknown', 'Lookup failed', 'Not looked up']
+    order = ['Active', 'Expiring in 90 days', 'Expired', 'Unknown']
     return {
         'status': None if connection and connection.is_active else 'Not set up',
         'metrics': {
-            'assets_checked': len(records),
+            'assets_checked': len(rows),
+            'with_warranty': sum(1 for row in rows if row['warranty_end_date']),
             'active': status_counts['Active'] + status_counts['Expiring in 90 days'],
             'expiring_90d': status_counts['Expiring in 90 days'],
             'expired': status_counts['Expired'],
+            'unknown': status_counts['Unknown'],
         },
         'charts': {
             'status': [{'name': name, 'count': status_counts[name]} for name in order if status_counts[name]],
-            'manufacturers': _counts(r.get_manufacturer_display() or r.manufacturer for r in records),
+            'manufacturers': _counts(row['brand'] or 'Unknown' for row in rows),
             'ending_by_quarter': [{'name': k, 'count': end_by_quarter[k]} for k in sorted(end_by_quarter)][:12],
         },
         'expiring': sorted(expiring, key=lambda item: item['days_left']),

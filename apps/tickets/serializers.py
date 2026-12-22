@@ -3,6 +3,17 @@ from rest_framework import serializers
 from .models import Ticket, TicketComment
 
 
+EMAIL_FIELDS = [
+    'source',
+    'source_status',
+    'source_category',
+    'due_at',
+    'sla_breached',
+    'resolution_note',
+    'email_history',
+]
+
+
 class TicketCommentSerializer(serializers.ModelSerializer):
     commented_by_name = serializers.CharField(source='commented_by.full_name', read_only=True)
 
@@ -23,7 +34,7 @@ class TicketCommentSerializer(serializers.ModelSerializer):
 
 class TicketSerializer(serializers.ModelSerializer):
     comments = TicketCommentSerializer(many=True, read_only=True)
-    raised_by_name = serializers.CharField(source='raised_by.full_name', read_only=True)
+    raised_by_name = serializers.SerializerMethodField()
     assigned_to_name = serializers.CharField(source='assigned_to.full_name', read_only=True)
 
     class Meta:
@@ -45,6 +56,7 @@ class TicketSerializer(serializers.ModelSerializer):
             'created_at',
             'updated_at',
             'comments',
+            *EMAIL_FIELDS,
         ]
         read_only_fields = [
             'id',
@@ -54,4 +66,9 @@ class TicketSerializer(serializers.ModelSerializer):
             'resolved_at',
             'created_at',
             'updated_at',
+            *EMAIL_FIELDS,
         ]
+
+    def get_raised_by_name(self, ticket):
+        # Imported tickets are raised by people who usually have no portal account.
+        return ticket.requester_name or ticket.raised_by.full_name

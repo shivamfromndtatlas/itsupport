@@ -84,7 +84,9 @@ class IntegrationsOverviewTests(TestCase):
                 warranty={'end_date': end.isoformat()},
             )
         warranty = self.apps()['warranty']
-        self.assertEqual(warranty['metrics'], {'assets_checked': 3, 'active': 2, 'expiring_90d': 1, 'expired': 1})
+        self.assertEqual(warranty['metrics'], {
+            'assets_checked': 3, 'with_warranty': 3, 'active': 2, 'expiring_90d': 1, 'expired': 1, 'unknown': 0,
+        })
         self.assertEqual(warranty['expiring'][0]['days_left'], 20)
 
     def test_employees_cannot_read_it(self):
