@@ -19,6 +19,7 @@ import InventoryDashboard from './pages/inventory/InventoryDashboard';
 import Assets from './pages/inventory/Assets';
 import AssetDeviceDashboard from './pages/inventory/AssetDeviceDashboard';
 import InventoryConfig from './pages/inventory/InventoryConfig';
+import WarrantyLookup from './pages/inventory/WarrantyLookup';
 import AssetAllocation from './pages/allocation/AssetAllocation';
 import Tickets from './pages/tickets/Tickets';
 import Integrations from './pages/integrations/Integrations';
@@ -131,6 +132,16 @@ function App() {
             element={
               <RoleRoute roles={['super_admin', 'it_specialist']}>
                 <AssetDeviceDashboard />
+              </RoleRoute>
+            }
+          />
+
+          {/* Warranty look-up */}
+          <Route
+            path="/inventory/warranty"
+            element={
+              <RoleRoute roles={['super_admin', 'it_specialist']}>
+                <WarrantyLookup />
               </RoleRoute>
             }
           />

@@ -62,7 +62,7 @@ const MANAGE_PATH = {
   trellix: '/integrations?tab=trellix',
   teamviewer: '/integrations?tab=teamviewer',
   synthesia: '/integrations?tab=synthesia',
-  warranty: '/integrations?tab=dell',
+  warranty: '/inventory/warranty',
   google_workspace: '/google-workspace',
 };
 
@@ -458,14 +458,24 @@ function WarrantySection({ app }) {
   return (
     <>
       <Grid container spacing={2} sx={{ mb: 2 }}>
-        <Grid size={{ xs: 6, md: 3 }}><KpiTile label="Assets looked up" value={fmt(metrics.assets_checked)} /></Grid>
+        <Grid size={{ xs: 12 }}>
+          <Stack direction="row" spacing={1} sx={{ alignItems: 'center' }}>
+            <Typography variant="body2" sx={{ color: 'text.secondary', flex: 1 }}>
+              {fmt(metrics.with_warranty)} of {fmt(metrics.assets_checked)} devices have a known warranty.
+            </Typography>
+            <Button size="small" variant="outlined" onClick={() => navigate('/inventory/warranty')}>
+              Open Warranty Look-up
+            </Button>
+          </Stack>
+        </Grid>
+        <Grid size={{ xs: 6, md: 3 }}><KpiTile label="Devices" value={fmt(metrics.assets_checked)} /></Grid>
         <Grid size={{ xs: 6, md: 3 }}><KpiTile label="Under warranty" value={fmt(metrics.active)} tone="success.main" /></Grid>
         <Grid size={{ xs: 6, md: 3 }}><KpiTile label="Expiring in 90 days" value={fmt(metrics.expiring_90d)} tone={metrics.expiring_90d ? 'warning.main' : undefined} /></Grid>
         <Grid size={{ xs: 6, md: 3 }}><KpiTile label="Out of warranty" value={fmt(metrics.expired)} tone={metrics.expired ? 'error.main' : undefined} /></Grid>
       </Grid>
       <Grid container spacing={2}>
         <Grid size={{ xs: 12, md: 4 }}>
-          <ChartBox title="Warranty status" subtitle="Assets with a stored warranty lookup">
+          <ChartBox title="Warranty status" subtitle="All laptops, screens and phones">
             <ShareChart data={charts.status} colorFor={(name) => STATUS_COLORS[name] || OTHER_COLOR} />
           </ChartBox>
         </Grid>
@@ -475,14 +485,14 @@ function WarrantySection({ app }) {
           </ChartBox>
         </Grid>
         <Grid size={{ xs: 12, md: 4 }}>
-          <ChartBox title="Manufacturers" subtitle="Assets looked up">
+          <ChartBox title="Manufacturers" subtitle="All laptops, screens and phones">
             <ShareChart data={charts.manufacturers} />
           </ChartBox>
         </Grid>
         {expiring.length > 0 && (
           <Grid size={{ xs: 12 }}>
             <Card variant="outlined" sx={{ borderRadius: 2 }}>
-              <Typography variant="subtitle2" fontWeight={700} sx={{ px: 2, pt: 2 }}>Ending in the next 90 days</Typography>
+              <Typography variant="subtitle2" sx={{ fontWeight: 700, px: 2, pt: 2 }}>Ending in the next 90 days</Typography>
               <Table size="small">
                 <TableHead>
                   <TableRow><TableCell>Asset</TableCell><TableCell>Product</TableCell><TableCell>Ends</TableCell><TableCell align="right">Days left</TableCell></TableRow>

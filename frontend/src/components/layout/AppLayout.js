@@ -38,6 +38,7 @@ import QuestionAnswerIcon from '@mui/icons-material/QuestionAnswer';
 import ExpandLess from '@mui/icons-material/ExpandLess';
 import ExpandMore from '@mui/icons-material/ExpandMore';
 import TuneIcon from '@mui/icons-material/Tune';
+import VerifiedUserIcon from '@mui/icons-material/VerifiedUser';
 import PortalAssistant from '../assistant/PortalAssistant';
 import CloudSyncIcon from '@mui/icons-material/CloudSync';
 import InsightsIcon from '@mui/icons-material/Insights';
@@ -82,6 +83,7 @@ const NAV_SECTIONS = [
     items: [
       { label: 'IT Assets', icon: <DevicesIcon sx={{ fontSize: 20 }} />, path: '/inventory/assets', roles: ['super_admin', 'it_specialist'] },
       { label: 'Inventory Dashboard', icon: <InventoryIcon sx={{ fontSize: 20 }} />, path: '/inventory', roles: ['super_admin', 'it_specialist'] },
+      { label: 'Warranty Look-up', icon: <VerifiedUserIcon sx={{ fontSize: 20 }} />, path: '/inventory/warranty', roles: ['super_admin', 'it_specialist'] },
       { label: 'Asset Allocation', icon: <SwapHorizIcon sx={{ fontSize: 20 }} />, path: '/allocation', roles: ['super_admin', 'it_specialist'] },
       { label: 'SOP Management', icon: <MenuBookIcon sx={{ fontSize: 20 }} />, path: '/sop', roles: ['super_admin', 'it_specialist'] },
       { label: 'Inventory Config', icon: <TuneIcon sx={{ fontSize: 20 }} />, path: '/inventory/config', roles: ['super_admin', 'it_specialist'] },
