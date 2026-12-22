@@ -29,6 +29,7 @@ import GoogleWorkspaceDevices from './pages/googleworkspace/GoogleWorkspaceDevic
 import GoogleWorkspaceDriveSharing from './pages/googleworkspace/GoogleWorkspaceDriveSharing';
 import Organisations from './pages/organisations/Organisations';
 import ActivityLogs from './pages/activity/ActivityLogs';
+import ChatAnswers from './pages/assistant/ChatAnswers';
 import ShiftActivity from './pages/shiftactivity/ShiftActivity';
 
 function App() {
@@ -170,6 +171,16 @@ function App() {
             element={
               <RoleRoute roles={['super_admin']}>
                 <Organisations />
+              </RoleRoute>
+            }
+          />
+
+          {/* Questions and answers for the portal assistant - super_admin only */}
+          <Route
+            path="/chat-answers"
+            element={
+              <RoleRoute roles={['super_admin']}>
+                <ChatAnswers />
               </RoleRoute>
             }
           />

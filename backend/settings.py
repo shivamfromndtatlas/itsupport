@@ -74,6 +74,7 @@ INSTALLED_APPS = [
     'apps.tickets',
     'apps.integrations',
     'apps.activity_log',
+    'apps.assistant',
 ]
 
 MIDDLEWARE = [

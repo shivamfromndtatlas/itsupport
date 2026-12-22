@@ -13,6 +13,7 @@ urlpatterns = [
     path('api/onboarding/', include('apps.onboarding.urls')),
     path('api/sop/', include('apps.sop.urls')),
     path('api/inventory/', include('apps.inventory.urls')),
+    path('api/assistant/', include('apps.assistant.urls')),
     path('api/allocation/', include('apps.allocation.urls')),
     path('api/tickets/', include('apps.tickets.urls')),
     path('api/integrations/', include('apps.integrations.urls')),
