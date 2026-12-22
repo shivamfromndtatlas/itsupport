@@ -1,3 +1,4 @@
+from django.core.cache import cache
 from django.utils import timezone
 from rest_framework import status, viewsets
 from rest_framework.decorators import action
@@ -6,8 +7,12 @@ from rest_framework.response import Response
 
 from apps.users.permissions import IsITOrHROrSuperAdmin, IsITSpecialistOrSuperAdmin
 
+from .email_import import TicketMailError, is_configured, sync
 from .models import Ticket, TicketComment
 from .serializers import TicketCommentSerializer, TicketSerializer
+
+# Opening the page checks the mailbox at most this often; the button always checks.
+AUTO_SYNC_SECONDS = 120
 
 
 class TicketViewSet(viewsets.ModelViewSet):
@@ -21,13 +26,15 @@ class TicketViewSet(viewsets.ModelViewSet):
     """
 
     serializer_class = TicketSerializer
+    permission_classes = [IsAuthenticated]
 
     def get_permissions(self):
-        if self.action == 'destroy':
+        if self.action in ('destroy', 'sync_email'):
             return [IsITSpecialistOrSuperAdmin()]
         if self.action in ('update', 'partial_update'):
             return [IsITOrHROrSuperAdmin()]
-        return [IsAuthenticated()]
+        # Not a fixed list: assign, resolve and close set their own permission_classes.
+        return super().get_permissions()
 
     def get_queryset(self):
         user = self.request.user
@@ -62,11 +69,25 @@ class TicketViewSet(viewsets.ModelViewSet):
     def perform_update(self, serializer):
         new_status = serializer.validated_data.get('status')
         extra = {}
+        if new_status and new_status != serializer.instance.status:
+            extra['source_status'] = ''  # the portal's own status replaces IntelleTime's label
         if new_status == 'resolved' and serializer.instance.status != 'resolved':
             extra['resolved_at'] = timezone.now()
         elif new_status in ('open', 'in_progress'):
             extra['resolved_at'] = None
         serializer.save(**extra)
+
+    @action(detail=False, methods=['post'], url_path='sync-email')
+    def sync_email(self, request):
+        """Import new IntelleTime ticket emails (IT specialist/super_admin only)."""
+        if request.data.get('auto'):
+            if not is_configured() or not cache.add('ticket-email-auto-sync', 1, AUTO_SYNC_SECONDS):
+                return Response({'created': 0, 'updated': 0})
+        try:
+            return Response(sync())
+        except TicketMailError as exc:
+            # Not 401: the frontend treats that as an expired portal session.
+            return Response({'detail': str(exc)}, status=status.HTTP_502_BAD_GATEWAY)
 
     @action(detail=True, methods=['get', 'post'], url_path='comments')
     def comments(self, request, pk=None):
@@ -103,6 +124,7 @@ class TicketViewSet(viewsets.ModelViewSet):
         ticket.assigned_to = assignee
         if ticket.status == 'open':
             ticket.status = 'in_progress'
+            ticket.source_status = ''
         ticket.save()
         return Response(TicketSerializer(ticket, context={'request': request}).data)
 
@@ -121,6 +143,7 @@ class TicketViewSet(viewsets.ModelViewSet):
                 status=status.HTTP_400_BAD_REQUEST,
             )
         ticket.status = 'resolved'
+        ticket.source_status = ''
         ticket.resolved_at = timezone.now()
         ticket.save()
         return Response(TicketSerializer(ticket, context={'request': request}).data)
@@ -140,6 +163,7 @@ class TicketViewSet(viewsets.ModelViewSet):
                 status=status.HTTP_400_BAD_REQUEST,
             )
         ticket.status = 'closed'
+        ticket.source_status = ''
         ticket.save()
         return Response(TicketSerializer(ticket, context={'request': request}).data)
 

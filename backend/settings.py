@@ -202,3 +202,10 @@ VENDOR_SUPPORT_TIMEOUT = int(os.environ.get('VENDOR_SUPPORT_TIMEOUT', '15'))
 DEVICE_ACTIVITY_TOKEN = os.environ.get('DEVICE_ACTIVITY_TOKEN', '').strip()
 # Idle reports older than this are deleted by the inactivity check.
 DEVICE_IDLE_RETENTION_DAYS = int(os.environ.get('DEVICE_IDLE_RETENTION_DAYS', '45'))
+
+# Ticket import from IntelleTime notification emails (apps/tickets/email_import.py).
+# Reads one mailbox over IMAP, read-only. For Google, the password is an app
+# password (myaccount.google.com/apppasswords), never the account's own password.
+TICKET_MAIL_HOST = os.environ.get('TICKET_MAIL_HOST', 'imap.gmail.com')
+TICKET_MAIL_USER = os.environ.get('TICKET_MAIL_USER', '').strip()
+TICKET_MAIL_APP_PASSWORD = os.environ.get('TICKET_MAIL_APP_PASSWORD', '').replace(' ', '')

@@ -30,6 +30,7 @@ import CheckCircleIcon from '@mui/icons-material/CheckCircle';
 import CancelIcon from '@mui/icons-material/Cancel';
 import SendIcon from '@mui/icons-material/Send';
 import CloseIcon from '@mui/icons-material/Close';
+import MailOutlineIcon from '@mui/icons-material/MailOutlined';
 import DataTable from '../../components/common/DataTable';
 import api from '../../api/axios';
 import { useAuth } from '../../context/AuthContext';
@@ -57,6 +58,7 @@ function Tickets() {
   const [sendingComment, setSendingComment] = useState(false);
   const [users, setUsers] = useState([]);
   const [assignee, setAssignee] = useState('');
+  const [checkingEmail, setCheckingEmail] = useState(false);
   const [snack, setSnack] = useState({ open: false, msg: '', severity: 'success' });
 
   const showSnack = (msg, severity = 'success') => setSnack({ open: true, msg, severity });
@@ -79,7 +81,21 @@ function Tickets() {
     } catch {}
   }, [isITorAdmin]);
 
+  const checkEmail = useCallback(async (auto) => {
+    if (!auto) setCheckingEmail(true);
+    try {
+      const { data } = await api.post('/tickets/sync-email/', { auto });
+      if (data.created || data.updated) fetchTickets();
+      if (data.created || data.updated || !auto) {
+        showSnack(`From email: ${data.created} new, ${data.updated} updated.`);
+      }
+    } catch (err) {
+      if (!auto) showSnack(err.response?.data?.detail || 'Could not check email.', 'error');
+    } finally { if (!auto) setCheckingEmail(false); }
+  }, [fetchTickets]);
+
   useEffect(() => { fetchTickets(); fetchUsers(); }, [fetchTickets, fetchUsers]);
+  useEffect(() => { if (isITorAdmin) checkEmail(true); }, [isITorAdmin, checkEmail]);
 
   const handleRaise = async () => {
     setSubmitting(true);
@@ -108,7 +124,7 @@ function Tickets() {
     try {
       await api.patch(`/tickets/${ticket.id}/`, { status });
       showSnack(`Ticket ${status}.`);
-      setDetailDialog({ open: true, ticket: { ...ticket, status } });
+      setDetailDialog({ open: true, ticket: { ...ticket, status, source_status: '' } });
       fetchTickets();
     } catch { showSnack('Status update failed.', 'error'); }
   };
@@ -135,7 +151,7 @@ function Tickets() {
   };
 
   const columns = [
-    { field: 'ticket_id', headerName: 'Ticket ID', width: 120, renderCell: ({ row }) => row.ticket_id || `#${row.id}` },
+    { field: 'ticket_id', headerName: 'Ticket ID', width: 170, renderCell: ({ row }) => row.ticket_id || `#${row.id}` },
     { field: 'title', headerName: 'Title', flex: 1.5, minWidth: 180 },
     {
       field: 'priority', headerName: 'Priority', width: 110,
@@ -144,12 +160,20 @@ function Tickets() {
       ),
     },
     {
-      field: 'status', headerName: 'Status', width: 130,
-      renderCell: ({ value }) => (
-        <Chip label={(value || '').replace('_', ' ')} color={STATUS_COLORS[value] || 'default'} size="small" sx={{ textTransform: 'capitalize' }} />
+      field: 'status', headerName: 'Status', width: 160,
+      renderCell: ({ row, value }) => (
+        <Chip label={row.source_status || (value || '').replace('_', ' ')} color={STATUS_COLORS[value] || 'default'} size="small" sx={{ textTransform: 'capitalize' }} />
       ),
     },
     { field: 'raised_by', headerName: 'Raised By', flex: 1, minWidth: 120, renderCell: ({ row }) => row.raised_by_name || row.raised_by || '--' },
+    {
+      field: 'due_at', headerName: 'Due', width: 170,
+      renderCell: ({ row, value }) => (value ? (
+        <Typography variant="body2" component="span" sx={{ color: row.sla_breached ? 'error.main' : 'inherit' }}>
+          {new Date(value).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })}
+        </Typography>
+      ) : '--'),
+    },
     { field: 'created_at', headerName: 'Created', width: 120, renderCell: ({ value }) => value ? new Date(value).toLocaleDateString() : '--' },
     {
       field: 'actions', headerName: '', width: 60, sortable: false,
@@ -176,6 +200,12 @@ function Tickets() {
         onAdd={() => { setForm(EMPTY_TICKET); setRaiseDialog(true); }}
         addLabel="Raise Ticket"
         refreshLabel="Refresh"
+        toolbar={isITorAdmin && (
+          <Button size="small" variant="outlined" startIcon={<MailOutlineIcon />}
+            onClick={() => checkEmail(false)} disabled={checkingEmail}>
+            {checkingEmail ? 'Checking…' : 'Check Email'}
+          </Button>
+        )}
         searchable
       />
 
@@ -242,7 +272,7 @@ function Tickets() {
                     {ticket.ticket_id || `#${ticket.id}`} — {ticket.title}
                   </Typography>
                   <Box sx={{ display: 'flex', gap: 1, mt: 0.75, flexWrap: 'wrap' }}>
-                    <Chip label={(ticket.status || '').replace('_', ' ')} color={STATUS_COLORS[ticket.status] || 'default'} size="small" />
+                    <Chip label={ticket.source_status || (ticket.status || '').replace('_', ' ')} color={STATUS_COLORS[ticket.status] || 'default'} size="small" />
                     <Chip label={ticket.priority} color={PRIORITY_COLORS[ticket.priority] || 'default'} size="small" />
                   </Box>
                 </Box>
@@ -277,7 +307,7 @@ function Tickets() {
               <Grid container spacing={2}>
                 <Grid item xs={6} sm={4}>
                   <Typography variant="caption" color="text.secondary" fontWeight={600} display="block">Category</Typography>
-                  <Typography variant="body2" sx={{ textTransform: 'capitalize', mt: 0.25 }}>{ticket.category}</Typography>
+                  <Typography variant="body2" sx={{ textTransform: 'capitalize', mt: 0.25 }}>{ticket.source_category || ticket.category}</Typography>
                 </Grid>
                 <Grid item xs={6} sm={4}>
                   <Typography variant="caption" color="text.secondary" fontWeight={600} display="block">Raised By</Typography>
@@ -289,6 +319,26 @@ function Tickets() {
                     <Typography variant="body2" sx={{ whiteSpace: 'pre-wrap' }}>{ticket.description}</Typography>
                   </Paper>
                 </Grid>
+
+                {ticket.source === 'intelletime' && (
+                  <Grid size={12}>
+                    {ticket.resolution_note && (
+                      <Typography variant="body2" sx={{ mb: 1 }}><b>Resolution note:</b> {ticket.resolution_note}</Typography>
+                    )}
+                    <Typography variant="caption" sx={{ color: 'text.secondary', fontWeight: 600, display: 'block' }}>
+                      IntelleTime history
+                    </Typography>
+                    {(ticket.email_history || []).map((entry) => (
+                      <Typography key={entry.id} variant="body2" sx={{ mt: 0.25 }}>
+                        {new Date(entry.at).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })}
+                        {' — '}{entry.event}{entry.status ? ` (${entry.status})` : ''}
+                      </Typography>
+                    ))}
+                    <Alert severity="info" sx={{ mt: 1 }}>
+                      Changes made here are not sent to IntelleTime. The next email for this ticket updates it again.
+                    </Alert>
+                  </Grid>
+                )}
 
                 {isITorAdmin && (
                   <Grid item xs={12}>
